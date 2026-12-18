@@ -42,8 +42,12 @@ COPY app/requirements.txt app/requirements.txt
 RUN uv pip install -r app/requirements.txt --index-strategy unsafe-best-match \
     && uv pip install hf-xet pip
 
+# Unlike the Windows wheels, Linux PyTorch loads CUDA from the nvidia-* packages,
+# so install it with its dependencies to get the CUDA 13 libraries.
 RUN uv pip install torch==2.10.0 torchvision==0.25.0 torchaudio==2.10.0 \
-        --index-url https://download.pytorch.org/whl/cu130 --reinstall --no-deps \
+        --index-url https://download.pytorch.org/whl/cu130 \
+        --reinstall-package torch --reinstall-package torchvision --reinstall-package torchaudio \
+    && python -c "import torch, torchvision, torchaudio; print('torch', torch.__version__, 'cuda', torch.version.cuda)" \
     && uv pip install xformers==0.0.35 \
         --index-url https://download.pytorch.org/whl/cu130 --reinstall --no-deps \
     && uv pip install "triton>=3.6,<3.7" --reinstall \
@@ -58,13 +62,13 @@ RUN cd app \
     && (python scripts/install_optional_cuda_acceleration.py || true) \
     && (python scripts/install_gguf_kernels.py || true) \
     && (python scripts/install_wgp_kernels.py || true) \
-    && (python scripts/install_sagegp.py || true)
-
-# React UI.
-COPY ui ui
-RUN cd ui && npm install && npm run build && rm -rf node_modules
+    && (python scripts/install_sagegp.py || true) \
+    && python -c "import torch, xformers, triton; print('torch', torch.__version__, 'cuda', torch.version.cuda)"
 
 COPY . .
+
+# React UI (it imports shared JSON from app/, so build after the full copy).
+RUN cd ui && npm ci && npm run build && rm -rf node_modules
 
 # GPL-3.0 seed-vc component is distributed separately (same pin as install.js).
 RUN rm -rf app/postprocessing/seedvc \
