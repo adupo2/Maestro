@@ -1,2 +1,5 @@
 # Preserve the pinned vendor snapshot and its recorded source/build hashes.
 app/mmgp_backends/v43/** -text -whitespace
+
+# Shell scripts run inside Linux containers.
+docker/**/*.sh text eol=lf
