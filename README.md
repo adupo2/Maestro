@@ -2,7 +2,9 @@
 
 A one-click local AI **creative studio, director, and video editor** for creators. Maestro combines a modern interface with powerful image, video, and audio generation, an LLM-directed production workflow, and a non-destructive multi-track editor. Optimized for LTX-2.5, MiniMax H3, and the latest local creative models and LoRAs.
 
-![Maestro v4 Studio in Graphite Dark with an experimental Pika H3 Flex video](docs/images/maestro-ui-october-2026.png)
+**Local installation requires Windows or Linux with an NVIDIA GPU.** On a Mac, [connect to Maestro remotely](docs/TAILSCALE_REMOTE_ACCESS.md) from your browser or [use an MCP agent](docs/Agent-Access.md).
+
+![Maestro Studio in References mode with the media gallery](docs/images/maestro-studio.jpg)
 
 [Features](#what-it-does) · [Install](#install) · [Updates](#updates) · [Guides](docs/README.md) · [Full update history](docs/UPDATE_HISTORY.md)
 
@@ -36,6 +38,52 @@ The version you are running is shown next to the Maestro title in the UI. To upd
 Runtime upgrades are explicit menu actions. A missing performance-runtime marker
 does not automatically run Update when you open the launcher. If offered,
 **Start with Compatibility Runtime** keeps the existing runtime available.
+
+### v4.6.0 (2026-12-14)
+
+- **Listen while you create.** Generate vocals or instrumentals locally with
+  ACE Music V1 Flash in Studio or Director. Preview the track as it renders,
+  save a partial take in Studio and start the next song with ACE still loaded.
+  MCP agents can write and submit songs too. ACE is experimental and
+  requires Windows x64 with an NVIDIA GPU.
+- **Ideogram 4.6 Dev INT8** adds an experimental 12-step option for image
+  generation, multi-reference edits and masked changes.
+- **H3 Full References** gains optional CodecOPSD compression for visual
+  references. Frames now keeps URL buttons inside equal-sized input tiles.
+- **Qwen4** uses the updated WanGP runtime for long prompts and follow-up turns.
+- **Storage** shows how much space deleting a model would free and warns you
+  if other installed models need the same files.
+- **Director and H3** improve music-video timing, speaker attribution and
+  prompt enhancement for imported checkpoints.
+
+[Full v4.6.0 release notes](docs/RELEASE_NOTES_V4.6.0.md) · [Detailed changes](CHANGELOG.md#460--2026-12-14)
+
+### v4.5.1 (2026-12-09)
+
+- **Import video and audio from links.** Paste a direct media URL or an eligible
+  public YouTube, X, Vimeo, or Instagram Reel link. Trim on the filmstrip, save
+  at a smaller resolution, extract audio, or save a short clip as a character.
+- **Qwen4 local writing.** Use experimental Qwen4 35B A3B in Director and Studio
+  Prompt Enhancer. Choose Kitani's Uncensored GGUF or the WanGP Auto and Low VRAM
+  profiles.
+- **Director Music Video.** Set an optional singer count, keep character and
+  venue references separate, and preserve soundtrack cuts in LTX-2.5.
+- **Gallery audio visualization.** Audio cards display a live spectrum during
+  playback.
+- **Ideogram 4.6 Dev FP8.** Generate and edit locally with ordered image
+  references and a visual Layout composer for text and object regions.
+- **Studio Image Edit.** Select details with SAM 3.1, refine with touch or brush
+  controls, and compare the finished image directly on the canvas. Apply a
+  material change across a broad selection or type **Remove** to target several
+  selected objects in one render.
+- **H3 References.** Prompt enhancement preserves dialogue, character and voice
+  bindings, and audio choices.
+- **Gated model setup.** Pinokio's saved Hugging Face login supports first-use
+  downloads after the publisher grants access.
+- **GGUF CUDA kernels.** Install the optional 1.0.34 wheels with verified
+  SHA-256 hashes. Windows GPU checks cover CUDA 12.8 and 13.0.
+
+[Full v4.5.1 release notes](docs/RELEASE_NOTES_V4.5.1.md) · [Detailed changes](CHANGELOG.md#451--2026-12-09)
 
 ### v4.3.1 (2026-12-02)
 
@@ -297,7 +345,7 @@ the workload and hardware. The 8-GB laptop results cover selected workflows with
 
 The first video is always the slow one: install is ~10–20 min, then the first generation on each model downloads its weights (the default video model is ~18 GB). After that, weights are cached and only generation time applies. Maestro's auto-tune sizes the settings to your card on first launch so you don't have to.
 
-> ⚠ **AMD GPUs and macOS are not currently supported.** The pipeline depends on CUDA and several NVIDIA-only kernels. MacOS support is in development.  
+> ⚠ **Maestro v4.6.0 does not support local installation on macOS or generation on AMD GPUs.** Its generation pipeline requires NVIDIA CUDA.
 
 > ⚠ **Model downloads are large.** A typical install pulls **50–100 GB** of model weights on first launch. The full collection can exceed **300 GB**. Make sure you have headroom on the drive where Pinokio is installed. However, only models requested during generation will be downloaded. 
 
@@ -313,7 +361,7 @@ The first video is always the slow one: install is ~10–20 min, then the first 
 
 The install (without model downloads) typically takes **10–20 minutes** depending on internet speed. SAM 3.1 (used only for the experimental Inpaint feature) is **not installed by default** — install it on demand via Pinokio menu → "Install Inpaint Support (SAM 3.1)" if you want to use Inpaint.
 
-Maestro does **not** require a Maestro account or a Hugging Face account. Its default managed models download anonymously from public sources. If you intentionally use custom gated assets or want higher Hugging Face download limits, choose **Connect Hugging Face (Optional)** in the Pinokio launcher menu.
+Maestro's default managed models download anonymously from public sources. For gated models such as Ideogram 4.6 Dev FP8, grant access through Hugging Face and connect the same account in **Pinokio Settings → Logins → Hugging Face**. Maestro uses that sign-in when it downloads the model.
 
 Supported RTX 40- and 50-series cards use Maestro's standard Python 3.11, PyTorch 2.10, CUDA 13 H3 performance runtime. NVIDIA driver 580 or newer is required for that runtime. Existing installations migrate automatically through the normal **Update** action; RTX 40 migrations are created alongside the prior `app/env/` environment so a failed or interrupted upgrade can still launch the compatibility runtime. On Linux, Maestro installs tested prebuilt SageAttention and FlashAttention wheels rather than compiling them against the host CUDA toolkit; if either optional wheel is temporarily unavailable, the required Sol runtime still completes and uses Sol/SDPA fallback. Maestro prints a short runtime audit at startup. If it reports a missing H3 kernel after Update completes, use **Advanced → Repair H3 Performance Runtime** in the Pinokio menu.
 
@@ -458,12 +506,31 @@ Include the last roughly 50 lines around the failure, plus your GPU, VRAM,
 operating system, mode, and model. Review the excerpt and redact personal
 information before sharing it.
 
-### Windows blocks Python before startup
+### Windows blocks Pinokio's shared Conda setup
+
+If Pinokio reports a failed `gdk-pixbuf` post-install step and Windows reports
+`gdk-pixbuf-query-loaders.exe` trying to load `gio-2.0-0.dll`, check Event
+Viewer under **Applications and Services Logs → Microsoft → Windows →
+CodeIntegrity → Operational**. Event 3077 with policy
+`VerifiedAndReputableDesktop` identifies a Smart App Control block in Pinokio's
+shared Miniforge runtime. Maestro's **Update** and **Reset** operate on its app
+environment, so this dependency needs a Pinokio or conda-forge fix.
+
+Keep Smart App Control enabled and include the Pinokio version, Conda package
+build and redacted CodeIntegrity event in your report.
+[Pinokio support](https://github.com/pinokiocomputer/pinokio/issues) ·
+[Maestro issue #264](https://github.com/Blizaine/Maestro/issues/264)
+
+### Windows blocks Python or a native library before startup
 
 If Windows reports that `python.exe` was blocked by a **Device Guard policy**
 or an **Application Control policy**, Windows has prevented the Python runtime
 from starting. Maestro's current uv-managed runtime has not been validated with
-Smart App Control enforcement enabled; see [issue #164](https://github.com/Blizaine/Maestro/issues/164).
+Smart App Control enforcement enabled. The same policy can block a native
+module such as `soxr_ext.cp311-win_amd64.pyd` or `_sqlite3.pyd` after Python
+starts, including in the Sol environment. See [issue #164](https://github.com/Blizaine/Maestro/issues/164).
+Check the CodeIntegrity log above for a block at the time of the failed launch.
+A missing DLL message alone does not confirm a policy block.
 
 Keep your existing installation and Smart App Control setting while this is
 investigated. Reset recreates a managed Python environment and does not establish

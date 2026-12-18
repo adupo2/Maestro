@@ -323,13 +323,13 @@ class TestMiniMaxH3AssetSharing(unittest.TestCase):
             "text_encoder_filename = get_compatible_local_model_filename(",
             source,
         )
-        self.assertIn(
-            "_local = get_compatible_local_model_filename(\n"
-            "                    _primary_filename,\n"
-            "                    model_type,\n"
-            "                    file_type=0,\n"
-            "                )",
+        self.assertRegex(
             source,
+            r"_local = get_compatible_local_model_filename\(\n"
+            r"[ \t]+_primary_filename,\n"
+            r"[ \t]+model_type,\n"
+            r"[ \t]+file_type=0,\n"
+            r"[ \t]+\)",
         )
 
         launch_source = _LAUNCH_PATH.read_text(encoding="utf-8")
@@ -337,10 +337,15 @@ class TestMiniMaxH3AssetSharing(unittest.TestCase):
             "_variant_group_filenames(group, model_type=model_type)",
             launch_source,
         )
-        self.assertGreaterEqual(
-            launch_source.count("_variant_group_filenames(group, model_type=mt)"),
-            2,
-        )
+        # Both totals now pass through the same alias-aware file resolver.
+        storage = next(node for node in ast.parse(launch_source).body
+                       if isinstance(node, ast.FunctionDef) and node.name == "storage_usage")
+        scopes = {
+            next((ast.literal_eval(kw.value) for kw in call.keywords if kw.arg == "owned_only"), False)
+            for call in ast.walk(storage) if isinstance(call, ast.Call)
+            and isinstance(call.func, ast.Name) and call.func.id == "_model_owned_actual_files"
+        }
+        self.assertEqual(scopes, {False, True})
         self.assertIn(
             "wgp.get_compatible_local_model_filename(\n"
             "                text_encoder_filename,",

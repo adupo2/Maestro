@@ -11,17 +11,24 @@ import re
 from typing import Any
 
 
-_REVISION = 5
+_REVISION = 7
 _WORD_RE = re.compile(r"[a-z0-9]+")
 _SENTENCE_RE = re.compile(r"[^.!?;\n]+(?:[.!?;]+|$)")
 _SUBJECT_TAG_RE = re.compile(r"<\s*subject\s+\d+\s*>", re.IGNORECASE)
 _SOURCE_SECTION_RE = re.compile(
-    r"(?i)(?<![a-z0-9_])(?P<name>subject_definitions|summary|"
+    r"(?i)(?<![a-z0-9_])(?P<name>subject_definitions|summary|story|narrative|"
+    r"story_description|art[ _]style|visual[ _]style|visual[ _]aesthetic|"
+    r"cinematic[ _]style|cinematic[ _]instructions|"
     r"retention_analysis|detailed_description|direction_and_description|"
     r"overall_soundscape|on_diegetic_music|non_diegetic_music)\s*:"
 )
 _NARRATIVE_SOURCE_FIELDS = frozenset({
-    "summary", "detailed_description", "direction_and_description",
+    "summary", "story", "narrative", "story_description",
+    "detailed_description", "direction_and_description",
+})
+_STYLE_SOURCE_FIELDS = frozenset({
+    "art_style", "visual_style", "visual_aesthetic",
+    "cinematic_style", "cinematic_instructions",
 })
 _JSON_NARRATIVE_KEYS = frozenset({
     "action", "action_description", "beat", "beat_description", "description",
@@ -739,7 +746,20 @@ def _native_music_source_fields(value: str) -> list[tuple[str, str]] | None:
         fields.append(("", prefix))
     for index, section in enumerate(sections):
         end = sections[index + 1].start() if index + 1 < len(sections) else len(value)
-        fields.append((section.group("name").casefold(), value[section.end():end]))
+        name = section.group("name").casefold().replace(" ", "_")
+        body = value[section.end():end]
+        if name in _STYLE_SOURCE_FIELDS:
+            # A labeled style paragraph is context, but blank-line-separated
+            # prose after it may contain the actual story even without a heading.
+            style_body = body.lstrip("\r\n")
+            paragraph_break = re.search(r"\r?\n[ \t]*\r?\n", style_body)
+            if paragraph_break:
+                fields.append((name, style_body[:paragraph_break.start()]))
+                trailing_prose = style_body[paragraph_break.end():]
+                if trailing_prose.strip():
+                    fields.append(("", trailing_prose))
+                continue
+        fields.append((name, body))
     return fields
 
 
@@ -906,6 +926,8 @@ def _is_static_modifier_match(value: str, start: int, end: int, verb: str) -> bo
     prefix = value[max(0, start - 64):start]
     tail = value[end:min(len(value), end + 72)]
     if normalized_verb in {"hand", "hands", "handed", "handing"}:
+        if normalized_verb == "hand" and re.match(r"[\s-]+(?:held|drawn)\b", tail, re.I):
+            return True
         if _BODY_PART_NOUN_PREFIX_RE.search(prefix) or re.search(
             r"\b[A-Za-z][\w’'-]*['’]s\s+"
             r"(?:(?:left|right|front|back|upper|lower)\s+)?$",
@@ -919,6 +941,10 @@ def _is_static_modifier_match(value: str, start: int, end: int, verb: str) -> bo
             re.I,
         ):
             return True
+    if normalized_verb == "drawn" and re.search(r"\bhand[-\s]+$", prefix, re.I):
+        return True
+    if normalized_verb == "walking" and re.match(r"\s+cane\b", tail, re.I):
+        return True
     if normalized_verb == "close" and re.match(r"\s*-\s*ups?\b", tail, re.I):
         return True
     if normalized_verb not in {"open", "closed", "raised", "burning", "landing", "close", "opening"}:
@@ -2633,6 +2659,17 @@ def _is_pending_boarding_relation(
     )
 
 
+def _event_action_signature(event: dict[str, Any]) -> tuple[Any, ...]:
+    """Identify events that no prompt text could tell apart."""
+
+    return (
+        _normal_text(event.get("text")),
+        str(event.get("kind") or "").casefold(),
+        frozenset(_normal_text(alias) for alias in _aliases(event, "actor_aliases")),
+        frozenset(_normal_text(alias) for alias in _aliases(event, "target_aliases")),
+    )
+
+
 def music_narrative_row_issue(
     row: Any,
     *,
@@ -2675,6 +2712,15 @@ def music_narrative_row_issue(
     ending_beat = row.get("ending_beat")
     if isinstance(ending_beat, str) and ending_beat.strip():
         future_prompt = f"{prompt}\n{ending_beat}"
+    # A repeated source action (for example "stops lipsyncing" written four
+    # times) yields identical events in several clips. Covering this clip's
+    # own copy is indistinguishable from covering a later copy, so a later
+    # identical copy cannot count as performed early.
+    own_signatures = {
+        _event_action_signature(event_by_id[event_id])
+        for event_id in expected
+        if event_id in event_by_id
+    }
     for event in events:
         event_id = str(event.get("event_id") or "")
         assigned_index = assignments.get(event_id)
@@ -2682,6 +2728,7 @@ def music_narrative_row_issue(
         if (
             assigned_index is not None
             and index < assigned_index
+            and _event_action_signature(event) not in own_signatures
             and _event_coverage_positions(future_prompt, row_event)
         ):
             return (

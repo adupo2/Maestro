@@ -25,6 +25,7 @@ from ..vocal_activity import classify_vocal_intervals
 from ..music_performance import MUSIC_PERFORMANCE_RULES, PERFORMANCE_ROLES
 from ..prompt_timing import (
     music_video_visual_timing_issue,
+    music_video_single_take_issue,
     normalize_music_video_visual_timecodes,
 )
 from ..physical_continuity import (
@@ -51,6 +52,43 @@ from ..music_narrative import (
     validate_music_narrative_allocation,
 )
 from ..lyrics_context import lyrics_context_enabled, lyric_visual_policy
+
+
+def _h3_music_reference_rules(options: dict) -> str:
+    from services.enhance_guides import model_architecture
+
+    if not model_architecture(options.get("video_model")).lower().startswith("minimax_h3"):
+        return ""
+    if options.get("shot_image_policy") != "direct_references":
+        return ""
+
+    from ..reference_inputs import director_shot_cast_options
+
+    rules = []
+    cast_labels = [row["label"] for row in director_shot_cast_options(options)]
+    if cast_labels:
+        rules.append(
+            "CHARACTER PORTRAITS: " + json.dumps(cast_labels, ensure_ascii=False) + ". "
+            "Keep each assigned performer's exact label and use their own portrait for their face, "
+            "apparent age, build, hair, eyewear, and other distinguishing features. "
+            "Use the brief for wardrobe, performance, and any explicitly requested appearance change. "
+            "In subject descriptions, shot actions, and ending beats, use their cast label "
+            "and only appearance details specified in the brief. Leave other details to the portrait."
+        )
+    if any(
+        isinstance(ref, dict) and ref.get("type") == "image" and ref.get("image_intent") == "scene"
+        for ref in options.get("minimax_h3_references") or []
+    ):
+        rules.append(
+            "SCENE PHOTO: Use its venue, architecture, fixed fixtures, layout, and lighting palette across "
+            "shots in the same location. The Scene photo supplies the physical set. In environment, lighting, "
+            "visual_style, and shot prose, refer to the venue as shown in the Scene photo. "
+            "If a feature is unknown, leave it to the photo, including the backdrop, signs, materials, "
+            "lighting colors, and placement of the audience and stage. Direct the camera and action within "
+            "that layout. Changes to the set or its lighting require an explicit direction in the brief. "
+            "People in the scene photo do not supply cast identity or add performers."
+        )
+    return "\n\n".join(rules)
 
 
 def _compact_lyrics_for_context(
@@ -2223,8 +2261,13 @@ class MusicVideoPlanner(BasePlanner):
             speaker_mappings: {speaker_id: {name, role}} from UI.
             characters: List of character dicts [{name, description}].
         """
+        from services.enhance_guides import model_architecture
+
         has_reference = bool(reference_image_path)
         video_model = str(kwargs.get("video_model") or "")
+        # Imported checkpoints (civitai_h3_...) keep their family only in the
+        # model definition's architecture.
+        video_architecture = model_architecture(video_model).lower()
         self._use_lyrics_context = lyrics_context_enabled(kwargs.get("use_lyrics_context"))
         shot_image_policy = str(kwargs.get("shot_image_policy") or "")
         self._uses_generated_shot_images = shot_image_policy not in {
@@ -2232,11 +2275,11 @@ class MusicVideoPlanner(BasePlanner):
             "direct_references",
         }
         self._preserve_video_character_names = (
-            video_model.lower().startswith("minimax_h3")
+            video_architecture.startswith("minimax_h3")
             and shot_image_policy in {"prompt_only", "direct_references"}
         )
         performer_map = _parse_performer_map(scene_description)
-        source_audio_drives_vocals = video_model.lower().startswith(
+        source_audio_drives_vocals = video_architecture.startswith(
             ("minimax_h3", "ltx2_25")
         )
         vocal_activity = (
@@ -2266,10 +2309,10 @@ class MusicVideoPlanner(BasePlanner):
             kwargs,
             kind="music_video",
             fingerprint_payload={
-                "planner_revision": 27,
+                "planner_revision": 31,
                 **(
                     {"h3_music_physical_state_policy": "visual-prose-v1"}
-                    if video_model.lower().startswith("minimax_h3") else {}
+                    if video_architecture.startswith("minimax_h3") else {}
                 ),
                 "use_lyrics_context": self._use_lyrics_context,
                 "scene_description": scene_description,
@@ -2305,10 +2348,11 @@ class MusicVideoPlanner(BasePlanner):
                     ],
                 ],
             )
-            if video_model.lower().startswith("minimax_h3") else {"events": [], "source": scene_description}
+            if video_architecture.startswith("minimax_h3") else {"events": [], "source": scene_description}
         )
         self._music_arc = self._plan_music_arc(
             clips, scene_description, lyrics=lyrics,
+            reference_rules=_h3_music_reference_rules(kwargs),
         ) if len(clips) >= 4 else []
         if self._music_arc:
             from ..music_arc import arc_allocation
@@ -2469,7 +2513,7 @@ class MusicVideoPlanner(BasePlanner):
             speaker_names=speaker_names,
             vocal_activity=vocal_activity,
             project_context=scene_description,
-            ignore_physical_state_ledger=video_model.lower().startswith("minimax_h3"),
+            ignore_physical_state_ledger=video_architecture.startswith("minimax_h3"),
         )
 
         total_duration = sum(c.get("end", 0) - c.get("start", 0) for c in clips) if clips else None
@@ -2491,7 +2535,7 @@ class MusicVideoPlanner(BasePlanner):
 
     # ── Whole-song creative direction ────────────────────────────────
 
-    def _plan_music_arc(self, clips, scene_description, *, lyrics=None):
+    def _plan_music_arc(self, clips, scene_description, *, lyrics=None, reference_rules=""):
         """Plan progression before detail, bounded even for hour-long songs."""
         from ..music_arc import (
             creative_plan_schema, normalize_music_arc, music_arc_quality_issues,
@@ -2761,6 +2805,8 @@ class MusicVideoPlanner(BasePlanner):
             "later clip-writing pass constructs the model-specific prompt sections. "
             "Return only the JSON object matching the supplied response schema."
         )
+        if reference_rules:
+            outline_system_prompt += "\n\n" + reference_rules
 
         def outline_response_payload(outline):
             """Show repair examples in the same wire format as the response schema."""
@@ -3130,7 +3176,10 @@ class MusicVideoPlanner(BasePlanner):
                         + lyric_context + "\nRequired JSON schema:\n"
                         + json.dumps(batch_schema, ensure_ascii=False, separators=(",", ":"))
                     ),
-                    system_prompt="Write compact section beats with the supplied source actions and camera constraints. Return only the requested JSON array.",
+                    system_prompt=(
+                        "Write compact section beats with the supplied source actions and camera "
+                        "constraints. Return only the requested JSON array.\n\n" + reference_rules
+                    ).rstrip(),
                     max_tokens=160 * len(section) + 1024, temperature=0.45, thinking_budget=0,
                     json_schema=batch_schema, remote_json_schema=True,
                 )
@@ -3632,11 +3681,15 @@ class MusicVideoPlanner(BasePlanner):
             for field in ("video_prompt", "ending_beat"):
                 value = row.get(field)
                 if isinstance(value, str):
-                    row[field] = normalize_music_video_visual_timecodes(value)
+                    row[field] = normalize_music_video_visual_timecodes(
+                        value, duration_seconds,
+                    )
             action_beats = row.get("action_beats")
             if isinstance(action_beats, list):
                 row["action_beats"] = [
-                    normalize_music_video_visual_timecodes(beat)
+                    normalize_music_video_visual_timecodes(
+                        beat, duration_seconds,
+                    )
                     if isinstance(beat, str) else beat
                     for beat in action_beats
                 ]
@@ -3716,7 +3769,12 @@ class MusicVideoPlanner(BasePlanner):
                 row.get("video_prompt"), duration_seconds
             )
             if timing_issue:
-                return f"clip {index + 1} {timing_issue}"
+                return f"clip {index + 1} video_prompt {timing_issue}"
+        single_take_issue = music_video_single_take_issue(
+            row.get("video_prompt"), scene_description,
+        )
+        if single_take_issue:
+            return f"clip {index + 1} video_prompt {single_take_issue}"
 
         prefix_rows = [*previous_rows, row]
         if not ignore_physical_state_ledger:
@@ -4211,6 +4269,7 @@ class MusicVideoPlanner(BasePlanner):
         uses_generated_images = bool(
             getattr(self, "_uses_generated_shot_images", True)
         )
+        typed_reference_rules = _h3_music_reference_rules(kwargs)
         char_rules = build_character_rules_block(
             has_reference or bool(num_character_refs),
             char_profiles if char_profiles else None,
@@ -4278,17 +4337,19 @@ class MusicVideoPlanner(BasePlanner):
             )
 
         from ..guide_loader import load_guide
+        from services.enhance_guides import model_architecture
+
         video_model = str(kwargs.get("video_model") or "")
         music_video_rules = load_guide(
             "minimax_h3_shot_breakdown.md"
-            if video_model.lower().startswith("minimax_h3")
+            if model_architecture(video_model).lower().startswith("minimax_h3")
             else "ltx2_music_video_rules.md"
         )
         h3_direct_rules = (
             "H3 DIRECT-REFERENCE MUSIC VIDEO:\n"
             "- No generated start frame will be supplied. Make each video_prompt "
-            "self-contained with setting, composition, named identities plus "
-            "visible traits, wardrobe, performance, camera, lighting, ambience, "
+            "self-contained with setting, composition, named identities and "
+            "source-established traits, wardrobe, performance, camera, lighting, ambience, "
             "effects, and music.\n"
             "- The per-shot source-audio slice is mapped as driving audio. "
             "Synchronize this shot's assigned actions to it. Only a person "
@@ -4349,7 +4410,7 @@ No visual reference was provided. Follow the Scene Concept, which may be narrati
 
         system_prompt = f"""You are a music video director. Plan each clip AND write its prompts. Output ONLY the JSON array.
 
-{f"You are given a REFERENCE PHOTO. Use it to identify appearance, clothing, and setting." if has_reference else ""}
+{f"You are given a REFERENCE PHOTO. Use it to identify appearance, clothing, and setting." if has_reference and not typed_reference_rules else ""}
 
 {char_rules}
 
@@ -4432,6 +4493,8 @@ Output exactly {len(clips)} objects. Go:"""
         polish_block = kwargs.get("polish_block", "")
         if polish_block:
             system_prompt = f"{system_prompt}\n\n{polish_block}"
+        if typed_reference_rules:
+            system_prompt += "\n\n" + typed_reference_rules
 
         # Inject content guidance (NSFW or safety guardrails)
         system_prompt = inject_nsfw_if_enabled(

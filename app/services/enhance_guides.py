@@ -22,6 +22,7 @@ _ARCHITECTURE_MAP = {
     "ming_image_0_2_design": "ming_image_design.md",
     # Ideogram 4 uses its own structured caption schema, unrelated to Ming JSON.
     "ideogram4": "ideogram4.md",
+    "ideogram46": ("ideogram46_edit.md", "ideogram46_generate.md"),
     "sensenova_u1": "sensenova_u1_6_image.md",
 
     # MiniMax H3 joint audio-video models
@@ -134,6 +135,25 @@ _MODE_FALLBACK = {
 }
 
 
+def model_architecture(model_type: str) -> str:
+    """Return the architecture that decides which prompt rules apply.
+
+    Imported checkpoints get IDs such as ``civitai_h3_...``, and FastH3 OmniRef
+    pairs an H3 ID with the Omni architecture, so family prefixes must be
+    matched against the model definition rather than the ID. Falls back to the
+    ID when no definition is available.
+    """
+    model_type = str(model_type or "")
+    # Do not import wgp here: it owns the application CLI parser. In Maestro
+    # proper it is already loaded; isolated tools and tests keep the ID.
+    try:
+        model_def = _registered_model_def(model_type) if model_type else {}
+    except Exception:
+        return model_type
+    architecture = model_def.get("architecture") if isinstance(model_def, dict) else None
+    return str(architecture or "").strip() or model_type
+
+
 def _registered_model_def(model_type: str) -> dict:
     # Reading an on-disk guide does not require starting the model engine.
     lookup = getattr(sys.modules.get("wgp"), "get_model_def", None)
@@ -171,9 +191,19 @@ def is_minimax_h3_image_model(model_type: str) -> bool:
 
 
 def is_ideogram4_image_model(model_type: str) -> bool:
-    if str(model_type or "").strip().lower().startswith("ideogram4"):
+    name = str(model_type or "").strip().lower()
+    if name.startswith("ideogram46"):
+        return False
+    if name.startswith("ideogram4"):
         return True
-    return str(_registered_model_def(model_type).get("architecture") or "").lower().startswith("ideogram4")
+    architecture = str(_registered_model_def(model_type).get("architecture") or "").lower()
+    return architecture.startswith("ideogram4") and not architecture.startswith("ideogram46")
+
+
+def is_ideogram46_image_model(model_type: str) -> bool:
+    return str(model_type or "").strip().lower().startswith("ideogram46") or str(
+        _registered_model_def(model_type).get("architecture") or ""
+    ).lower().startswith("ideogram46")
 
 
 def is_ming_image_design_model(model_type: str) -> bool:
@@ -204,7 +234,8 @@ def get_enhance_guide(
          that file. Lets specific community fine-tunes (e.g. 10Eros)
          ship their own prompt-enhancer rules without having to extend
          the architecture map below.
-      2. Architecture-prefix mapping (_ARCHITECTURE_MAP).
+      2. Architecture-prefix mapping (_ARCHITECTURE_MAP), matched against
+         the model definition's architecture (see model_architecture).
       3. Generation-mode fallback (_MODE_FALLBACK).
       4. Ultimate inline fallback string.
 
@@ -289,6 +320,8 @@ def get_enhance_guide(
     if base is None:
         fallback_file = _MODE_FALLBACK.get(generation_mode, "generic_video.md")
         base = (_load_guide(fallback_file, _DIALECT_DIR) if dialect else None) or _load_guide(fallback_file)
+        if base:
+            print(f"[Enhance] Loaded fallback guide: {fallback_file} for {model_type}")
 
     # 4. Ultimate inline fallback
     if base is None:

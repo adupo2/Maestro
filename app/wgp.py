@@ -1429,7 +1429,7 @@ def validate_settings(state, model_type, single_prompt, inputs):
         "video_guide": video_guide,
         "image_guide": image_guide,
         "video_mask": video_mask,
-        "image_mask": image_mask,
+        "image_mask": inputs["image_mask"] if model_def.get("ideogram46") and image_refs else image_mask,
         "custom_guide": custom_guide,
         "video_source": video_source,
         "frames_positions": frames_positions,
@@ -2253,9 +2253,11 @@ family_handlers.append("models.TTS.fish_audio_small.fish_audio_small_handler")
 family_handlers.append("models.TTS.zonos3.zonos3_handler")
 family_handlers.append("models.hy_nomas.hy_nomas_handler")
 family_handlers.extend([
+    "models.TTS.ace_music_flash_handler",
     "models.abot_world.iris_handler",
     "models.lingbot_map2.lingbot_handler",
     "models.ideogram4.ideogram4_handler",
+    "models.ideogram46.ideogram46_handler",
     "models.magi2.magi2_handler",
     "models.ming_image.ming_handler",
     "models.sensenova_u1.sensenova_u1_handler",
@@ -4701,6 +4703,12 @@ def load_models(model_type, override_profile = -1, output_type="video", preview_
         apply_int8_kernel_setting(server_config.get("int8_kernels", "triton"))
     base_model_type = get_base_model_type(model_type)
     model_def = get_runtime_model_def(model_type, model_kwargs)
+    if model_def.get("ideogram46"):
+        from models.ideogram46.bundle import download_bundle
+
+        # Download the pinned sharded bundle on first use. The Settings
+        # download action shares this helper and its lock.
+        download_bundle(int8=bool(model_def.get("ideogram46_int8")))
     save_quantized = args.save_quantized and model_def != None
     model_filename = get_model_filename(model_type=model_type, quantization= "" if save_quantized else transformer_quantization, dtype_policy = transformer_dtype_policy) 
     if "URLs2" in model_def:
@@ -4884,6 +4892,10 @@ def load_models(model_type, override_profile = -1, output_type="video", preview_
                 "offload lifecycle adapter."
             )
         offloadobj = offload_adapter(wan_model)
+        if model_def.get("external_runtime") == "ace_music_v1_flash":
+            # This branch returns before MMGP records the placement signature.
+            # Without it Auto marks even identical ACE jobs for a full reload.
+            wan_model._maestro_performance_placement = getattr(args, "_maestro_performance_placement", None)
         if len(args.gpu) > 0:
             torch.set_default_device(args.gpu)
         transformer_type = model_type
@@ -8533,6 +8545,18 @@ def generate_video(
         batch_size = 1
     temp_filenames_list = []
 
+    ideogram46_region_mask = None
+    if model_def.get("ideogram46"):
+        ideogram46_region_mask = image_mask
+        image_mask = None
+        if image_refs:
+            image_output_codec = "png"
+        if ideogram46_region_mask is not None or (image_refs and (custom_settings or {}).get("ideogram46_match_source")):
+            # Finishing runs after the model composites the protected source.
+            # Keep the source canvas and its preserved pixels exact.
+            spatial_upsampling = temporal_upsampling = ""
+            film_grain_intensity = 0
+
     if image_guide is not None and isinstance(image_guide, Image.Image):
         video_guide = image_guide
         image_guide = None
@@ -8699,19 +8723,28 @@ def generate_video(
         _needs_download = False
         try:
             _model_def = get_model_def(model_type)
-            _save_quantized = args.save_quantized and _model_def is not None
-            _primary_filename = get_model_filename(
-                model_type=model_type,
-                quantization="" if _save_quantized else transformer_quantization,
-                dtype_policy=transformer_dtype_policy,
-            )
-            if _primary_filename and len(_primary_filename) > 0:
-                _local = get_compatible_local_model_filename(
-                    _primary_filename,
-                    model_type,
-                    file_type=0,
+            if _model_def and _model_def.get("ideogram46"):
+                from models.ideogram46.bundle import is_bundle_ready
+
+                _needs_download = not is_bundle_ready(int8=bool(_model_def.get("ideogram46_int8")))
+            elif _model_def and _model_def.get("external_runtime") == "ace_music_v1_flash":
+                from services.ace_music_flash_runtime import is_ace_music_flash_installed
+
+                _needs_download = not is_ace_music_flash_installed()
+            else:
+                _save_quantized = args.save_quantized and _model_def is not None
+                _primary_filename = get_model_filename(
+                    model_type=model_type,
+                    quantization="" if _save_quantized else transformer_quantization,
+                    dtype_policy=transformer_dtype_policy,
                 )
-                _needs_download = (_local is None)
+                if _primary_filename and len(_primary_filename) > 0:
+                    _local = get_compatible_local_model_filename(
+                        _primary_filename,
+                        model_type,
+                        file_type=0,
+                    )
+                    _needs_download = (_local is None)
         except Exception:
             pass  # never let a UX-only check block generation
         if _needs_download:
@@ -10522,6 +10555,14 @@ def generate_video(
                 speech_generation = None
                 model_side_files = None
                 image_suffixes = None
+                live_audio_options = {}
+                if model_def.get("external_runtime") == "ace_music_v1_flash":
+                    send_cmd("audio_preview_reset")
+                    live_audio_options = {
+                        "publish_audio_preview": lambda start, data: send_cmd("audio_preview", (start, data)),
+                        "keep_audio_take": lambda: bool(gen.get("keep_audio_take")),
+                    }
+                    gen["keep_audio_take"] = False
                 samples = call_with_sticky_interrupt(
                     gen,
                     wan_model,
@@ -10622,6 +10663,8 @@ def generate_video(
                     face_arc_embeds = face_arc_embeds,
                     custom_settings=custom_settings_for_model,
                     **world_generate_kwargs,
+                    **({"ideogram46_region_mask": ideogram46_region_mask}
+                       if model_def.get("ideogram46") else {}),
                     **({"minimax_h3_extended_duration": minimax_h3_extended_duration}
                        if str(model_def.get("architecture") or "").startswith("minimax_h3") else {}),
                     **({"minimax_h3_experimental_loras": minimax_h3_experimental_loras}
@@ -10655,6 +10698,7 @@ def generate_video(
                     top_p=top_p,
                     top_k=top_k,
                     set_progress_status=set_progress_status,
+                    **live_audio_options,
                     loras_selected=loras_selected,
                     frames_relative_positions_list = frames_relative_positions_list,
                     frames_to_inject = frames_to_inject_for_model,
@@ -10776,6 +10820,8 @@ def generate_video(
                         "Check the terminal and RAM/VRAM usage, then try restarting "
                         "Maestro or reducing the model workload."
                     )
+                elif model_def.get("external_runtime") == "ace_music_v1_flash":
+                    new_error = gr.Error(f"ACE Music generation failed. {s}")
                 else:
                     new_error =  gr.Error(f"The generation of the video has encountered an error, please check your terminal for more information. '{s}'")
                 tb = traceback.format_exc().split('\n')[:-1] 

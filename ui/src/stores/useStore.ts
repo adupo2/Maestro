@@ -1,3 +1,4 @@
+import { webMediaSource, type WebMediaAsset } from '../api/webMedia'
 import { galleryOutput, galleryOutputIsOlder, outputIdentity } from '../lib/galleryIdentity'
 import { announceMaestroEvent } from '../lib/notifications'
 import { create } from 'zustand'
@@ -31,6 +32,7 @@ import { DEFAULT_AVATAR_SPEAKER_LOCATIONS, isLongCatAvatarModel, isMultiSpeakerA
 import { TITLE_MODEL } from '../editor/editorAnimatedTitles'
 import type { GenerateParams, OutputFile, MediaFilter, AspectRatio, ResolutionPreset, ScailResolutionProfile, GenerationJob, ModelFamily, ModelDef, GenerationMode, StudioVideoWorkflow, StudioVideoCreateRoute, StudioVideoEffectiveCreateRoute, StudioImageWorkflow, ModelOptions, SystemConfig, SettingsTab, OutputMetadata, MultiClip, ServicesConfig, LlmStatus, LlmModelOption, AudioAnalysisResult, PlannedClip, ClipPlan, DirectorClipImage, DirectorImageGenProgress, SpeakerMapping, DirectorSkill, DirectorShotImageGuidance, ShortFilmCharacter, ShortFilmPath, CivitAIModel, CivitAIDownload, PipelineListItem, PipelineClipState, PipelineRepairState, SavedPipelineState, DirectorQueueState, SystemDetectResponse, SystemStats, RecastCharacterMapping, RepaintRegionMapping, H3WindowPlan, MiniMaxH3Reference, AppMode } from '../types'
 import * as api from '../api/client'
+import { activeImageEditSession, imageEditAssetPath, imageEditReferenceNotes, readStudioImageEditReceipt, useStudioImageEdit, type StudioImageEditMask, type StudioImageEditReceipt } from './useStudioImageEdit'
 import { applyThemePrefs, getStoredPrefs, type FamilyId, type ThemeMode, type ThemePrefs } from '../lib/theme'
 import {
   clearPikaFlexCacheSettings,
@@ -288,18 +290,20 @@ function _adaptiveEtaJobFields(status: api.ApiJobStatus): Partial<GenerationJob>
 
 function _previewJobFields(status: api.ApiJobStatus): Partial<GenerationJob> {
   if (status.status === 'completed' || status.status === 'failed' || status.status === 'cancelled') {
-    return { preview: null, previewNotice: null }
+    return { preview: null, previewNotice: null, audioPreview: null }
   }
+  const audio = status.audio_preview !== undefined ? { audioPreview: status.audio_preview } : {}
   if (status.preview !== undefined) {
     return {
       preview: status.preview,
       previewNotice: status.preview_notice ?? null,
+      ...audio,
     }
   }
-  if (status.preview_notice !== undefined) return { previewNotice: status.preview_notice }
+  if (status.preview_notice !== undefined) return { previewNotice: status.preview_notice, ...audio }
   // An older backend omits preview fields. Keep any current preview while
   // it is running, and let terminal state clear it even without the field.
-  return {}
+  return audio
 }
 
 function _directorJobFields(status: api.ApiJobStatus): Partial<GenerationJob> {
@@ -1200,6 +1204,7 @@ const familyModeMap: Record<string, GenerationMode> = {
   ming_image: 'image',
   sensenova: 'image',
   ideogram4: 'image',
+  ideogram46: 'image',
   minimax_h3_image: 'image',
   fibo2: 'image',
   qwen: 'image',
@@ -1315,7 +1320,7 @@ const audioSubFamilies: ModelFamily[] = [
 // them. Keep the explicit set for one-off ids that don't share a
 // prefix with their line.
 const musicModelTypes = new Set<string>([])
-const musicModelPrefixes = ['ace_step', 'heartmula', 'minimax_music3', 'yue2']
+const musicModelPrefixes = ['ace_step', 'ace_music_v1_flash', 'heartmula', 'minimax_music3', 'yue2']
 
 function isMusicModelType(modelType: string): boolean {
   if (musicModelTypes.has(modelType)) return true
@@ -1343,6 +1348,8 @@ const DEFAULT_ENABLED_MODELS = new Set([
   'flux2_klein_9b',
   'flux3_klein',
   'h3_image',
+  'ideogram46_dev_fp8',
+  'ideogram46_dev_int8',
   'moss_image_sft',
   'moss_image_edit',
   'moss_image_edit_hq',
@@ -1394,6 +1401,7 @@ const DEFAULT_ENABLED_MODELS = new Set([
   'ace_step_v1_5_xl_sft',
   'ace_step_v1_5_xl_sft_lm_4b',
   'minimax_music3',
+  'ace_music_v1_flash',
   'yue2',
   // Audio — SFX
   'mmaudio_v2',
@@ -1408,7 +1416,7 @@ const DEFAULT_ENABLED_MODELS = new Set([
  * a user who then disables them stays disabled forever. (This is
  * deliberately narrower than auto-enabling every unknown model — only
  * the curated list's own additions are pushed.) */
-const DEFAULTS_VERSION = 28
+const DEFAULTS_VERSION = 31
 const DEFAULTS_ADDED_IN: Record<number, string[]> = {
   // v1.2.0: the ACE-Step XL SFT pair; LM_4B becomes the music default.
   2: ['ace_step_v1_5_xl_sft', 'ace_step_v1_5_xl_sft_lm_4b'],
@@ -1459,6 +1467,9 @@ const DEFAULTS_ADDED_IN: Record<number, string[]> = {
   // H3 Remake checkpoints: Replace People and Edit Scene.
   27: ['viggle_remake_swap', 'viggle_remake_edit'],
   28: ['h3_image'],
+  29: ['ideogram46_dev_fp8'],
+  30: ['ideogram46_dev_int8'],
+  31: ['ace_music_v1_flash'],
 }
 const SCOPED_DEFAULTS_ADDED_IN: Record<number, Partial<Record<ModelVisibilityScope, readonly string[]>>> = {
   26: {
@@ -1673,6 +1684,7 @@ export function modelSupportsImageWorkflow(
 ): boolean {
   if (!model || getModelMode(model.model_type, model.family) !== 'image') return false
   if (workflow === 'upscale') return true
+  if (workflow === 'image_edit') return model.supports_image_edit_workspace === true
   if (workflow === 'inpaint') return model.supports_image_inpaint === true
   if (workflow === 'outpaint') return model.supports_image_outpaint === true
   // Generate is one adaptive surface. With no source images it presents both
@@ -1685,7 +1697,7 @@ export function modelSupportsImageWorkflow(
 
 function _normalizeStudioImageWorkflow(value: unknown): StudioImageWorkflow | null {
   if (value === 'new' || value === 'edit' || value === 'generate') return 'generate'
-  if (value === 'inpaint' || value === 'outpaint' || value === 'upscale') return value
+  if (value === 'image_edit' || value === 'inpaint' || value === 'outpaint' || value === 'upscale') return value
   return null
 }
 
@@ -2548,6 +2560,8 @@ interface AppState {
   /** Whether lyric meaning may influence visual scenes and story. Timing and lip-sync still use lyrics when this is off. */
   directorUseLyricsContext: boolean
   setDirectorUseLyricsContext: (enabled: boolean) => void
+  directorExpectedSingerCount: number | null
+  setDirectorExpectedSingerCount: (count: number | null) => void
   directorMusicClipSeconds: number | null
   setDirectorMusicClipSeconds: (seconds: number | null) => void
   directorEnergyBias: number | null
@@ -2560,6 +2574,7 @@ interface AppState {
    *  the sidebar loading spinner. Falls back to a default like
    *  "Analyzing audio..." in the UI when null. */
   directorLoadingMessage: string | null
+  directorAudioPreview: import('../types').LiveAudioPreview | null
   directorError: string | null
   directorReferenceImage: File | null
   directorReferenceImagePath: string | null
@@ -2652,7 +2667,8 @@ interface AppState {
   setSidebarMode: (mode: AppMode) => void
   directorSetSpeakerMapping: (speakerId: string, name: string, role: SpeakerMapping['role']) => void
   directorInsertSpeakerMention: (speakerId: string) => void
-  directorUploadAndAnalyze: (file: File) => Promise<void>
+  directorUploadAndAnalyze: (file: File | WebMediaAsset) => Promise<void>
+  directorReanalyzeTrack: () => Promise<void>
   // Music Video: generate-the-track source + song setup
   directorMusicSource: 'upload' | 'generate' | null
   directorMusicModel: string
@@ -2702,7 +2718,7 @@ interface AppState {
   shortFilmSetPath: (path: ShortFilmPath) => void
   shortFilmSetTargetDuration: (duration: number) => void
   shortFilmSetNarrative: (v: boolean) => void
-  shortFilmUploadAndAnalyze: (file: File) => Promise<void>
+  shortFilmUploadAndAnalyze: (file: File | WebMediaAsset) => Promise<void>
   shortFilmSetPacingBias: (bias: number | null) => Promise<void>
   shortFilmPlanPrompts: () => Promise<void>
   shortFilmPlanVideoPrompts: () => Promise<void>
@@ -2986,6 +3002,13 @@ async function _buildDirectorRestorePatch(
       : typeof params.use_lyrics_context === 'boolean'
         ? params.use_lyrics_context
         : pipeline.use_lyrics_context === true,
+    directorExpectedSingerCount: skill === 'music_video'
+      && typeof ui.directorExpectedSingerCount === 'number'
+      && Number.isInteger(ui.directorExpectedSingerCount)
+      && ui.directorExpectedSingerCount >= 1
+      && ui.directorExpectedSingerCount <= 6
+        ? ui.directorExpectedSingerCount
+        : null,
     shortFilmPath,
     directorSceneDescription: String(ui.directorSceneDescription || pipeline.scene_description || ''),
     directorAudioPath: audioPath,
@@ -3872,7 +3895,7 @@ function _audioSubModeForModel(modelType: string): import('../types').AudioSubMo
 
 export function canEnhanceOnGeneration(state: Pick<AppState, 'generationMode' | 'studioVideoWorkflow' | 'studioImageWorkflow'>): boolean {
   return (state.generationMode === 'video' && ['frames', 'references', 'avatar'].includes(state.studioVideoWorkflow))
-    || (state.generationMode === 'image' && state.studioImageWorkflow === 'generate')
+    || (state.generationMode === 'image' && ['generate', 'image_edit'].includes(state.studioImageWorkflow))
 }
 
 /** Explicit choices apply once. The saved default never rewrites a completed draft. */
@@ -3881,6 +3904,7 @@ export function shouldEnhanceOnGeneration(state: Pick<AppState,
   | 'enhanceOnGenerationDefault' | 'params' | 'h3WindowPlan'>): boolean {
   if (!canEnhanceOnGeneration(state)) return false
   if (state.enhanceOnGeneration !== null) return state.enhanceOnGeneration
+  if (state.generationMode === 'image' && state.studioImageWorkflow === 'image_edit') return false
   const draft = state.params._prompt_enhancement
   const hasEnhancedPrompt = draft?.state === 'complete' && draft.enhanced_prompt === state.params.prompt
   const hasEnhancedWindows = state.h3WindowPlan?.source_prompt === state.params.prompt
@@ -4548,6 +4572,8 @@ export const useStore = create<AppState>((set, get) => ({
   },
   studioImageWorkflow: 'generate' as StudioImageWorkflow,
   setStudioImageWorkflow: (workflow) => {
+    const enteringImageEdit = workflow === 'image_edit'
+      && (get().generationMode !== 'image' || get().studioImageWorkflow !== 'image_edit')
     if (workflow === 'upscale') {
       set(state => ({
         studioImageWorkflow: 'upscale',
@@ -4563,10 +4589,17 @@ export const useStore = create<AppState>((set, get) => ({
     }
 
     if (get().generationMode !== 'image') get().setGenerationMode('image')
+    if (workflow === 'image_edit') {
+      if (enteringImageEdit) useStudioImageEdit.getState().setShowGallery(true)
+      if (get().studioImageWorkflow !== 'image_edit') get().setEnhanceOnGeneration(false)
+    }
     set(state => ({
       studioImageWorkflow: workflow,
       params: {
         ...state.params,
+        ...(state.studioImageWorkflow === 'image_edit' && workflow !== 'image_edit' ? {
+          image_refs: undefined, image_mask: undefined, video_prompt_type: '', _studio_image_edit: undefined,
+        } : {}),
         image_mode: workflow === 'inpaint' || workflow === 'outpaint' ? 2 : 1,
         _studio_image_workflow: workflow,
       },
@@ -5251,6 +5284,9 @@ export const useStore = create<AppState>((set, get) => ({
     const restoredImageWorkflow = _normalizeStudioImageWorkflow(
       restoredParams._studio_image_workflow,
     ) ?? get().studioImageWorkflow
+    if (mode === 'image' && prevMode !== 'image' && restoredImageWorkflow === 'image_edit') {
+      useStudioImageEdit.getState().setShowGallery(true)
+    }
     const restoredVideoModel = get().models.find(model => model.model_type === newModelType)
     const restoredVideoWorkflow = _normalizeStudioVideoWorkflow(
       restoredParams._studio_video_workflow,
@@ -9895,6 +9931,8 @@ export const useStore = create<AppState>((set, get) => ({
       && state.generationMode === 'image'
       && state.studioImageWorkflow === 'generate'
     )
+    const isIdeogram46Image = state.generationMode === 'image'
+      && selectedModelDefinition?.supports_image_edit_workspace === true
     const isMossImageEditGenerate = (
       state.generationMode === 'image'
       && state.studioImageWorkflow === 'generate'
@@ -9906,15 +9944,17 @@ export const useStore = create<AppState>((set, get) => ({
     // example from a music workflow); these native image pipelines use the
     // distinct `image_mode` selector, so omit the unrelated field on submit.
     const nativeOrderedImageReferences = isFlux3KleinImageGenerate || isMossImageEditGenerate || isH3ImageGenerate
+      || (isIdeogram46Image && state.studioImageWorkflow === 'generate')
     if (
-      nativeOrderedImageReferences
+      (nativeOrderedImageReferences || isIdeogram46Image)
       && state.modelOptions != null
       && state.modelOptions.model_type === params.model_type
       && !state.modelOptions.model_modes
     ) {
       delete params.model_mode
     }
-    const nativeImageModelLabel = isH3ImageGenerate ? 'MiniMax H3 Image'
+    const nativeImageModelLabel = isIdeogram46Image ? 'Ideogram 4.6'
+      : isH3ImageGenerate ? 'MiniMax H3 Image'
       : isMossImageEditGenerate ? 'MOSS Image Edit' : 'FLUX 3 Klein'
     if (nativeOrderedImageReferences && state.modelOptions?.model_type !== params.model_type) {
       set({ promptEnhanceError: `${nativeImageModelLabel} settings are still loading. Try Generate again.` })
@@ -9925,7 +9965,7 @@ export const useStore = create<AppState>((set, get) => ({
       set({ promptEnhanceError: `${nativeImageModelLabel} reference settings are still loading. Try Generate again.` })
       return
     }
-    const effectiveImageRefType = isH3ImageGenerate
+    const effectiveImageRefType = isIdeogram46Image ? 'I' : isH3ImageGenerate
       ? (state.aspectRatio === 'auto' ? 'KI' : 'I')
       : nativeOrderedImageReferences
       ? (supportsNativeImageReferences ? (state.imageRefType === 'KI' ? 'KI' : 'I') : '')
@@ -9945,7 +9985,7 @@ export const useStore = create<AppState>((set, get) => ({
           refPaths.push(result.path)
         } catch (e) {
           console.error('Failed to upload reference image:', e)
-          if (isH3ImageGenerate) {
+          if (isH3ImageGenerate || isIdeogram46Image) {
             set({ promptEnhanceError: 'A reference image could not be uploaded. Re-select it and try again.' })
             return
           }
@@ -10016,6 +10056,62 @@ export const useStore = create<AppState>((set, get) => ({
         delete params.image_refs
         params.video_prompt_type = ''
       }
+    }
+
+    let imageEditReceipt: StudioImageEditReceipt | undefined
+    let submittedImageEditMask: StudioImageEditMask | undefined
+    if (state.generationMode === 'image' && state.studioImageWorkflow === 'image_edit') {
+      const editState = useStudioImageEdit.getState()
+      const session = activeImageEditSession(editState)
+      const source = session?.versions.find(asset => asset.id === session.sourceId)
+      if (editState.maskPending) {
+        set({ promptEnhanceError: 'The edit region is still being prepared.' })
+        return
+      }
+      if (!session || !source || !selectedModelDefinition?.supports_image_edit_workspace) {
+        set({ promptEnhanceError: 'Choose a source image and an Image Edit model.' })
+        return
+      }
+      try {
+        const instruction = String(params.prompt || '').trim()
+        if (!instruction) {
+          set({ promptEnhanceError: 'Describe the change to apply.' })
+          return
+        }
+        const references = await Promise.all([source, ...session.references].map(imageEditAssetPath))
+        const mask = editState.mask instanceof File
+          ? await api.uploadImage(editState.mask, { reuseIdentical: true })
+          : editState.mask
+        const maskPath = mask && (mask.path || await imageEditAssetPath({
+          id: mask.url, url: mask.url, label: 'edit-region.png',
+        }))
+        imageEditReceipt = {
+          sessionId: session.id, source, original: session.versions[0], references: session.references,
+          instruction, preserve: session.preserve,
+          ...(mask ? { mask: { url: mask.url } } : {}),
+        }
+        if (!holdForQueue) submittedImageEditMask = editState.mask
+        if (!instruction.startsWith('{') && !instruction.startsWith('```') && session.references.length) {
+          params.prompt = instruction + '\n\n' + imageEditReferenceNotes(session.references)
+        }
+        Object.assign(params, {
+          video_prompt_type: 'I', image_prompt_type: '',
+          image_refs: references, image_mask: maskPath || undefined,
+          image_start: undefined, image_end: undefined, image_guide: undefined,
+          video_source: undefined, video_guide: undefined, video_mask: undefined,
+          generation_engine: 'native',
+          spatial_upsampling: '', temporal_upsampling: '', film_grain_intensity: 0,
+          remove_background_images_ref: 0,
+          custom_settings: { ...(params.custom_settings as Record<string, unknown> | undefined),
+            ideogram46_match_source: true, ideogram46_snapback: session.preserve },
+          _studio_image_edit: imageEditReceipt,
+        })
+      } catch (error) {
+        set({ promptEnhanceError: error instanceof Error ? error.message : 'Could not prepare the image edit.' })
+        return
+      }
+    } else {
+      delete params._studio_image_edit
     }
 
     if (state.generationMode === 'video' && state.studioVideoWorkflow === 'avatar') {
@@ -10256,6 +10352,9 @@ export const useStore = create<AppState>((set, get) => ({
         ltx_window_plan,
       } = await api.submitGeneration(params, holdForQueue)
 
+      if (imageEditReceipt) {
+        useStudioImageEdit.getState().track(job_id, imageEditReceipt, params.workspace as string | undefined, submittedImageEditMask)
+      }
       clearCapturedEnhancement()
       // Also remember steps used by an applied recipe or restored output,
       // without re-saving the rest of that job's working state.
@@ -10352,6 +10451,9 @@ export const useStore = create<AppState>((set, get) => ({
             get().refreshOutputs()
           }
 
+          if (['completed', 'failed', 'cancelled'].includes(status.status)) {
+            useStudioImageEdit.getState().finish(job_id, status.status === 'completed' ? status.output_files : [])
+          }
           if (status.status === 'completed') {
             stopPolling()
             // Completed job — remove the placeholder, real output now in gallery
@@ -10518,6 +10620,16 @@ export const useStore = create<AppState>((set, get) => ({
       // A retry response is already authoritative. Do not delay its visible
       // acceptance or polling behind another request for queue history.
       const data = confirmedJob ? {jobs: []} : await api.fetchActiveJobs()
+      const presentIds = new Set(data.jobs.map(job => job.job_id))
+      const detachedEdits = confirmedJob ? [] : Object.keys(useStudioImageEdit.getState().pending)
+        .filter(id => !presentIds.has(id))
+      const detachedStatuses = await Promise.allSettled(detachedEdits.map(api.fetchJobStatus))
+      const settledEdits = detachedStatuses.flatMap(result => result.status === 'fulfilled' ? [result.value] : [])
+      for (const job of [...data.jobs, ...settledEdits]) {
+        if (['completed', 'error', 'failed', 'cancelled', 'stopped'].includes(job.status)) {
+          useStudioImageEdit.getState().finish(job.job_id, job.status === 'completed' ? job.output_files ?? [] : [])
+        }
+      }
       if (data.jobs.length > 0 || confirmedJob) {
         const existingIds = new Set(get().jobs.map(j => j.id))
         const newJobs: GenerationJob[] = data.jobs
@@ -10592,6 +10704,7 @@ export const useStore = create<AppState>((set, get) => ({
                   }),
                 }))
                 if (status.status === 'completed' || status.status === 'failed' || status.status === 'cancelled') {
+                  useStudioImageEdit.getState().finish(job.id, status.status === 'completed' ? status.output_files : [])
                   stopPolling()
                   set(s => {
                     const remaining = s.jobs.filter(j => j.id !== job.id || j.status === 'failed' || j.status === 'cancelled' || !!j.enhancement || !!j.finishingWarnings?.length)
@@ -11311,6 +11424,9 @@ export const useStore = create<AppState>((set, get) => ({
       const rememberedSteps = _rememberedModelSteps(activeState, modelType, options)
       if (rememberedSteps != null) paramUpdates.num_inference_steps = rememberedSteps
       const modelCustomSettings = _kreaCustomSettingsForModel(activeState.params.custom_settings, modelType, activeState.kreaIdentitySettingsPerModel)
+      if (!options.minimax_h3_reference_compression && modelCustomSettings) {
+        delete modelCustomSettings.h3_reference_compression
+      }
       paramUpdates.custom_settings = modelCustomSettings
       if (options.default_guidance_scale != null) {
         paramUpdates.guidance_scale = options.default_guidance_scale
@@ -11723,6 +11839,8 @@ export const useStore = create<AppState>((set, get) => ({
   clearH3WindowPlan: () => set({ h3WindowPlan: null }),
   enhancePrompt: async (ttsMode?: string, requestedStyle: 'faithful' | 'creative' | 'adaptive' = 'adaptive', retryFlaggedWindows = false) => {
     let state = get()
+    const editSession = state.generationMode === 'image' && state.studioImageWorkflow === 'image_edit'
+      ? activeImageEditSession(useStudioImageEdit.getState()) : undefined
     const imageEnhancementContext = state.generationMode === 'image' ? {
       prompt: state.params.prompt,
       modelType: String(state.params.model_type || ''),
@@ -11746,6 +11864,8 @@ export const useStore = create<AppState>((set, get) => ({
         && current.imageWorkflowSourcePath === imageEnhancementContext.workflowSourcePath
         && current.params.image_guide === imageEnhancementContext.imageGuide
         && current.params.video_prompt_type === imageEnhancementContext.videoPromptType
+        && (imageEnhancementContext.workflow !== 'image_edit'
+          || editSession === activeImageEditSession(useStudioImageEdit.getState()))
     }
     const primaryStudioCreate = (
       state.generationMode === 'video'
@@ -11890,6 +12010,12 @@ export const useStore = create<AppState>((set, get) => ({
         referenceContext = [inventory.referenceContext, extendContinuationContext]
           .filter(Boolean).join('\n\n') || undefined
       } else if (generationMode === 'image') {
+        if (state.studioImageWorkflow === 'image_edit') {
+          const source = editSession?.versions.find(asset => asset.id === editSession.sourceId)
+          if (!source || !editSession) throw new Error('Choose a source image before enhancing the edit.')
+          imagePaths.push(...await Promise.all([source, ...editSession.references].map(imageEditAssetPath)))
+          referenceContext = imageEditReferenceNotes(editSession.references)
+        }
         if (
           (state.studioImageWorkflow === 'inpaint' || state.studioImageWorkflow === 'outpaint')
           && state.imageWorkflowSourcePath
@@ -12316,6 +12442,12 @@ export const useStore = create<AppState>((set, get) => ({
   directorAnalysis: null,
   directorPlannedClips: [],
   directorUseLyricsContext: false,
+  directorExpectedSingerCount: null,
+  setDirectorExpectedSingerCount: (count) => set({
+    directorExpectedSingerCount: count === null
+      || (Number.isInteger(count) && count >= 1 && count <= 6)
+      ? count : null,
+  }),
   directorMusicClipSeconds: null,
   setDirectorMusicClipSeconds: (seconds) => {
     if (seconds !== null && (!Number.isFinite(seconds) || seconds <= 0)) return
@@ -12328,6 +12460,7 @@ export const useStore = create<AppState>((set, get) => ({
   directorSceneDescription: '',
   directorLoading: false,
   directorLoadingMessage: null,
+  directorAudioPreview: null,
   directorError: null,
   directorReferenceImage: null,
   directorReferenceImagePath: null,
@@ -12742,15 +12875,16 @@ export const useStore = create<AppState>((set, get) => ({
   },
 
   directorUploadAndAnalyze: async (file) => {
+    const localFile = file instanceof File
     set({
       directorLoading: true,
-      directorLoadingMessage: 'Uploading audio...',
+      directorLoadingMessage: localFile ? 'Uploading audio...' : 'Analyzing audio...',
       directorError: null,
-      directorAudioFile: file,
+      directorAudioFile: localFile ? file : new File([], file.name, { type: 'audio/wav' }),
       directorStep: 'analyze',
     })
     try {
-      const uploaded = await api.uploadAudio(file)
+      const uploaded = localFile ? await api.uploadAudio(file) : webMediaSource(file)
       await get().directorAnalyzeAndPlan(uploaded.path, { transcribe: true })
     } catch (e: unknown) {
       const msg = e instanceof Error ? e.message : 'Upload failed'
@@ -12759,12 +12893,44 @@ export const useStore = create<AppState>((set, get) => ({
     }
   },
 
+  directorReanalyzeTrack: async () => {
+    const state = get()
+    const activePipeline = Boolean(
+      state.pipelineStatus
+      && !['completed', 'failed', 'cancelled'].includes(state.pipelineStatus.status),
+    )
+    if (
+      state.directorSkill !== 'music_video'
+      || state.directorStep !== 'style'
+      || !state.directorAudioPath
+      || state.directorLoading
+      || state.directorTrackGenerating
+      || state.isGenerating
+      || state.pipelinePolling
+      || state.directorQueue?.running
+      || activePipeline
+    ) return
+
+    const generatedTrack = state.directorMusicSource === 'generate'
+    await get().directorAnalyzeAndPlan(state.directorAudioPath, {
+      transcribe: generatedTrack ? !state.directorSongInstrumental : true,
+      lyricsHint: generatedTrack && !state.directorSongInstrumental
+        ? state.directorSongLyrics.trim() || undefined
+        : undefined,
+    })
+  },
+
   // Shared analyze → section-classify → plan-structure chain. Works for an
   // UPLOADED track or a GENERATED one — both converge here with an audio path
   // on disk and land on the 'structure' step, so everything downstream is
   // identical regardless of where the audio came from.
   directorAnalyzeAndPlan: async (audioPath, opts) => {
+    const previousStep = get().directorStep
     const transcribe = opts?.transcribe !== false
+    const state = get()
+    const expectedSingers = state.directorSkill === 'music_video'
+      ? state.directorExpectedSingerCount
+      : null
     set({
       directorAudioPath: audioPath,
       directorLoading: true,
@@ -12799,6 +12965,7 @@ export const useStore = create<AppState>((set, get) => ({
         audio_path: audioPath,
         transcribe,
         extract_vocals: transcribe,
+        expected_singers: transcribe ? expectedSingers ?? undefined : undefined,
         lyrics_hint: opts?.lyricsHint || undefined,
       })
       stopAnalyzePolling()
@@ -12863,7 +13030,12 @@ export const useStore = create<AppState>((set, get) => ({
     } catch (e: unknown) {
       const msg = e instanceof Error ? e.message : 'Analysis failed'
       console.error('Director analysis failed:', e)
-      set({ directorLoading: false, directorLoadingMessage: null, directorError: msg, directorStep: 'upload' })
+      set({
+        directorLoading: false,
+        directorLoadingMessage: null,
+        directorError: msg,
+        directorStep: previousStep === 'style' ? 'style' : 'upload',
+      })
       throw e
     } finally {
       stopAnalyzePolling()
@@ -12924,6 +13096,7 @@ export const useStore = create<AppState>((set, get) => ({
       directorTrackGenerating: true,
       directorError: null,
       directorLoading: true,
+      directorAudioPreview: null,
       directorLoadingMessage: (!style || !lyrics) && description
         ? 'Writing song…'
         : 'Preparing music generation…',
@@ -12934,9 +13107,11 @@ export const useStore = create<AppState>((set, get) => ({
       : `${Date.now().toString(16)}${Math.random().toString(16).slice(2)}`
     const musicProgressId = `music_${randomPart.slice(0, 32)}`
     let musicProgressPoll: ReturnType<typeof setInterval> | null = null
+    let musicProgressActive = true
     const pollMusicProgress = async () => {
       try {
         const status = await api.fetchJobStatus(musicProgressId)
+        if (!musicProgressActive || !get().directorTrackGenerating) return
         const phase = (status.phase || status.message || '').trim()
         if (status.status === 'queued') {
           set({ directorLoadingMessage: 'Music generation queued…' })
@@ -12949,7 +13124,10 @@ export const useStore = create<AppState>((set, get) => ({
           const counter = status.total_steps > 0
             ? ` · ${status.step}/${status.total_steps} (${percent}%)`
             : status.progress > 0 ? ` · ${percent}%` : ''
-          set({ directorLoadingMessage: `${phase || 'Generating music…'}${counter}` })
+          set({
+            directorLoadingMessage: `${phase || 'Generating music…'}${counter}`,
+            directorAudioPreview: status.audio_preview ?? null,
+          })
         }
       } catch {
         // The render job is registered after optional LLM song writing. A
@@ -12984,6 +13162,7 @@ export const useStore = create<AppState>((set, get) => ({
         directorSongStyle: r.style || style,
         directorSongLyrics: instrumental ? '[Instrumental]' : (r.lyrics || lyrics),
         directorTrackGenerating: false,
+        directorAudioPreview: null,
       })
       // Pre-fill the scene description from the song brief so the visual
       // planner has context. The 'style' step shows it (editable); Auto mode
@@ -13027,7 +13206,9 @@ export const useStore = create<AppState>((set, get) => ({
         directorStep: 'upload',
       })
     } finally {
+      musicProgressActive = false
       if (musicProgressPoll !== null) clearInterval(musicProgressPoll)
+      set({ directorAudioPreview: null })
     }
   },
 
@@ -13573,6 +13754,7 @@ export const useStore = create<AppState>((set, get) => ({
       directorAnalysis: null,
       directorPlannedClips: [],
       directorUseLyricsContext: false,
+      directorExpectedSingerCount: null,
       directorEnergyBias: null,
       directorClipPlans: [],
       directorSceneDescription: '',
@@ -13626,11 +13808,12 @@ export const useStore = create<AppState>((set, get) => ({
   shortFilmSetNarrative: (v) => set({ shortFilmNarrative: v }),
 
   shortFilmUploadAndAnalyze: async (file) => {
+    const localFile = file instanceof File
     set({
       directorLoading: true,
-      directorLoadingMessage: 'Uploading audio...',
+      directorLoadingMessage: localFile ? 'Uploading audio...' : 'Analyzing audio...',
       directorError: null,
-      directorAudioFile: file,
+      directorAudioFile: localFile ? file : new File([], file.name, { type: 'audio/wav' }),
       directorStep: 'analyze',
     })
     // Same polling pattern as directorUploadAndAnalyze — see comment
@@ -13652,7 +13835,7 @@ export const useStore = create<AppState>((set, get) => ({
       }
     }
     try {
-      const uploaded = await api.uploadAudio(file)
+      const uploaded = localFile ? await api.uploadAudio(file) : webMediaSource(file)
       set({ directorAudioPath: uploaded.path, directorLoadingMessage: 'Analyzing audio...' })
 
       startAnalyzePolling()
@@ -15243,9 +15426,13 @@ export const useStore = create<AppState>((set, get) => ({
         .filter(key => restoredCustomSettings[key] === true)
         .map(key => [key, true]),
     )
-    newParams.custom_settings = Object.keys(
-      restoredH3LongSequenceSettings,
-    ).length > 0 ? restoredH3LongSequenceSettings : undefined
+    const restoredH3Settings = {
+      ...restoredH3LongSequenceSettings,
+      ...(restoredModelOptions?.minimax_h3_reference_compression && restoredCustomSettings.h3_reference_compression === 'on'
+        ? { h3_reference_compression: 'on' }
+        : {}),
+    }
+    newParams.custom_settings = Object.keys(restoredH3Settings).length > 0 ? restoredH3Settings : undefined
     if (isKreaIdentityEdit(modelType)) {
       // Older outputs used the neutral defaults. Their recipe must not borrow
       // a newer preference that would silently change a reroll.
@@ -15507,6 +15694,9 @@ export const useStore = create<AppState>((set, get) => ({
             : 'inpaint')
         : 'generate'
     )
+    const restoredImageEdit = restoredImageWorkflow === 'image_edit'
+      ? readStudioImageEditReceipt(p._studio_image_edit) : undefined
+    if (restoredImageEdit) newParams.prompt = restoredImageEdit.instruction
     const restoredVideoWorkflow: StudioVideoWorkflow = _normalizeStudioVideoWorkflow(
       p._studio_video_workflow,
       model,
@@ -15816,6 +16006,15 @@ export const useStore = create<AppState>((set, get) => ({
     }))
 
     _rememberKreaIdentitySettings(get, set, modelType, newParams.custom_settings)
+
+    if (restoredImageEdit) {
+      const result = selectedOutputForRestore?.type === 'image' ? {
+        id: selectedOutputForRestore.url,
+        label: selectedOutputForRestore.name,
+        url: selectedOutputForRestore.url,
+      } : undefined
+      useStudioImageEdit.getState().reopen(restoredImageEdit, result, false, false)
+    }
 
     const _probeRestoredVideo = (
       file: File | null,
@@ -16800,6 +16999,8 @@ export const useStore = create<AppState>((set, get) => ({
         directorSkill: state.directorSkill,
         directorUseLyricsContext: pipelineType === 'music_video'
           && state.directorUseLyricsContext,
+        directorExpectedSingerCount: pipelineType === 'music_video'
+          ? state.directorExpectedSingerCount : null,
         directorStep: state.directorStep,
         directorSceneDescription: state.directorSceneDescription,
         directorAudioName: exactDriveReference?.filename

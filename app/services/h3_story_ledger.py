@@ -17,7 +17,11 @@ import math
 import re
 from typing import Any, Callable
 
-from models.minimax_h3.speakers import is_h3_production_label
+from models.minimax_h3.speakers import (
+    _SPEECH_VERB_RE,
+    _resolve_ref2va_dialogue_owner_name,
+    is_h3_production_label,
+)
 from services.h3_performance_audio import (
     performance_audio_guidance,
     discover_h3_requested_static_holds,
@@ -3120,6 +3124,7 @@ def _content_tokens(value: Any) -> set[str]:
 def _infer_quote_speaker(
     source: str,
     quote_start: int,
+    quote_end: int,
     *,
     context_start: int = 0,
 ) -> tuple[str, str]:
@@ -3132,13 +3137,17 @@ def _infer_quote_speaker(
     """
 
     lower_bound = max(0, min(int(context_start or 0), quote_start))
-    prefix = source[max(lower_bound, quote_start - 220):quote_start]
+    cue_start = max(lower_bound, quote_start - 220)
+    prefix = source[cue_start:quote_start]
+    owner = _resolve_ref2va_dialogue_owner_name(
+        source[cue_start:quote_end + 180], quote_start - cue_start, quote_end - cue_start,
+    )
     verbs = list(_SPEECH_VERB.finditer(prefix))
     if not verbs:
-        return "Speaker", "speaks naturally"
+        return owner or "Speaker", "speaks naturally"
     verb = verbs[-1]
     names = list(_PROPER_NAME.finditer(prefix[:verb.start()]))
-    speaker = names[-1].group(0) if names else "Speaker"
+    speaker = owner or (names[-1].group(0) if names else "Speaker")
     role = re.search(
         rf"\b(?P<speaker>{_DESCRIPTIVE_PERSON})\s+"
         r"(?:(?:then|[\w-]+ly)\s+)*$",
@@ -3316,14 +3325,15 @@ def _screenplay_dialogue_spans(source: str) -> list[dict[str, Any]]:
             # tagged lines still belong to the user and retain timing checks.
             continue
         if quoted:
+            content_start = match.start("text") + len(raw_text) - len(raw_text.lstrip())
+            quote_end = content_start + quoted.end()
+            # A prose lead such as "Steve continues:" is a speech cue.
+            if _SPEECH_VERB_RE.search(speaker):
+                speaker = _resolve_ref2va_dialogue_owner_name(source, content_start, quote_end) or speaker
             # A quoted turn ends at its closing quote. Directions after it
             # remain source events instead of consuming the speech budget.
             if text[quoted.end():].strip(" \t*"):
-                end = (
-                    match.start("text")
-                    + len(raw_text) - len(raw_text.lstrip())
-                    + quoted.end()
-                )
+                end = quote_end
             text = quoted.group(1) or quoted.group(2)
         text = re.sub(r"\*\*\s*$", "", text).strip()
         if len(text) >= 2 and (text[0], text[-1]) in {
@@ -3537,13 +3547,10 @@ def extract_locked_dialogue(
             if action_speaker else _infer_quote_speaker(
                 source,
                 start,
+                end,
                 context_start=context_start,
             )
         )
-        # A quoted title should not silently become dialogue. Speech cues,
-        # screenplay-style ``Name:`` labels, and a quote-only prompt are the
-        # three unambiguous forms accepted here. An explicit <d> block is
-        # already an unambiguous speech declaration.
         nearby = source[max(context_start, start - 120):start]
         label = re.search(
             r"([A-Z][A-Za-z0-9_'’-]*(?:\s+[A-Z][A-Za-z0-9_'’-]*){0,3})\s*:\s*$",
@@ -3551,16 +3558,6 @@ def extract_locked_dialogue(
         )
         if label and not _is_screenplay_speaker_label(label.group(1)):
             label = None
-        outside_quote = (source[:start] + source[end:]).strip(" \t\r\n.,;:!?-")
-        if (
-            not span["explicit_tag"]
-            and not screenplay
-            and not _SPEECH_VERB.search(nearby)
-            and not label
-            and not action_speaker
-            and outside_quote
-        ):
-            continue
         if label and not screenplay:
             speaker = label.group(1)
         resolved_speaker = (
@@ -9457,6 +9454,11 @@ def _expand_camera_event_cards(
         if card is None and optional:
             return
         expected_fields = (*fields, "recovery") if opening else fields
+        if isinstance(card, dict) and "sound_effects" not in card:
+            # Remote writers that do not receive the strict schema often drop
+            # this field, especially when a supplied soundtrack owns all sound.
+            # Absence means no added synchronized effect, not a missing action.
+            card = {**card, "sound_effects": ""}
         if not isinstance(card, dict) or set(card) != set(expected_fields) or any(
             not isinstance(card.get(name), str) for name in expected_fields
         ) or not card["action"].strip():
@@ -13639,10 +13641,11 @@ def plan_h3_story_segments(
     from services import llm_service
     from services.studio_enhancement import fidelity_retry_limit
     from services.lora_guidance import with_active_lora_guidance
+    from services.h3_remote_schema import with_remote_structured_output
 
     retry_limit = fidelity_retry_limit()
     generate = with_active_lora_guidance(
-        llm_generate or llm_service.generate,
+        llm_generate or with_remote_structured_output(llm_service.generate),
         lora_system_hint,
     )
 

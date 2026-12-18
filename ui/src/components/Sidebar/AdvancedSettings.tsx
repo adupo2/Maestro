@@ -312,6 +312,9 @@ function useAdvancedActiveSections(): Record<AdvancedSectionKey, string[]> {
     if (params.override_attention === 'sla') items.performance.push(modelOptions?.minimax_h3_pika_flex && modelOptions.sla_attention_status?.supported !== true ? 'H3 SLA (dense fallback)' : 'H3 SLA')
     if (params.override_attention === 'veda') items.performance.push('H3 Veda')
     if (params.skip_steps_cache_type === 'first_block') items.performance.push('First Block Cache')
+    if (modelOptions?.minimax_h3_reference_compression && params.custom_settings?.h3_reference_compression === 'on') {
+      items.performance.push('Reference compression')
+    }
     if (generationMode !== 'audio' && params.custom_settings?.audio_refinement === 'enabled') items.finishing.push('Audio refinement')
   }
   const kreaModel = selectedModel || { model_type: params.model_type, architecture: modelOptions?.architecture }
@@ -493,6 +496,7 @@ export function AdvancedSettings({ compact = false }: { compact?: boolean }) {
   const audioSubMode = useStore(s => s.audioSubMode)
   const isAudio = generationMode === 'audio'
   const isImage = generationMode === 'image'
+  const isImageEdit = useStore(s => s.generationMode === 'image' && s.studioImageWorkflow === 'image_edit')
   const isSfx = isAudio && audioSubMode === 'sfx'
   const isAudioOnly = modelOptions?.audio_only || isSfx
   const isVideo = generationMode === 'video'
@@ -520,13 +524,14 @@ export function AdvancedSettings({ compact = false }: { compact?: boolean }) {
     && modelOptions?.self_refiner === true
   const showH3Optimizations = isVideo && (isH3 || !!modelOptions?.minimax_h3_runtime_advisory) && Boolean(
     modelOptions?.minimax_h3_runtime_advisory || modelOptions?.minimax_h3_turbo
-    || modelOptions?.sol_attention || modelOptions?.sla_attention || modelOptions?.first_block_cache,
+    || modelOptions?.sol_attention || modelOptions?.sla_attention || modelOptions?.first_block_cache
+    || modelOptions?.minimax_h3_reference_compression,
   )
   const showReferenceDetail = isVideo && !!modelOptions?.omni_reference
   const showCacheTuning = !!modelOptions?.first_block_cache && params.skip_steps_cache_type === 'first_block'
   const hasPerformance = showH3Optimizations || showReferenceDetail || showCacheTuning
     || !!modelOptions?.minimax_h3_text_encoder_choices?.length || !!modelOptions?.ltx25_video_vae_choices?.length
-  const hasFinishing = !isAudio && (!isScailEdit || (isH3 && !modelOptions?.audio_only))
+  const hasFinishing = !isImageEdit && !isAudio && (!isScailEdit || (isH3 && !modelOptions?.audio_only))
   const isYue2 = params.model_type === 'yue2'
   const isKreaImageEdit = isImage && isKreaIdentityEdit({
     model_type: params.model_type,

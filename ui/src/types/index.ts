@@ -66,6 +66,7 @@ export interface ModelDef {
   supports_image_edit?: boolean
   /** Uses concise natural-language edit instructions with ordered references. */
   supports_instruction_image_edit?: boolean
+  supports_image_edit_workspace?: boolean
   requires_image_reference?: boolean
   supports_image_inpaint?: boolean
   supports_image_outpaint?: boolean
@@ -561,6 +562,12 @@ export interface GenerationPreview {
   total_clips: number
 }
 
+export interface LiveAudioPreview {
+  url: string
+  frames: number
+  revision: number
+}
+
 export interface GenerationDetails {
   /** Settings captured for this job, independent of the current form. */
   params: Record<string, unknown>
@@ -596,6 +603,7 @@ export interface GenerationJob {
   /** Small, job-scoped in-progress preview. Absent on older backends. */
   preview?: GenerationPreview | null
   previewNotice?: string | null
+  audioPreview?: LiveAudioPreview | null
   /** Present only on failed jobs that look like CUDA OOMs (see OomInfo). */
   oomInfo?: OomInfo | null
   /** Exact prompts assigned to an in-flight H3 sliding-window generation. */
@@ -1112,6 +1120,7 @@ export type StudioVideoCreateRoute = 'auto' | StudioVideoEffectiveCreateRoute
 /** User-facing Studio Image workflow. */
 export type StudioImageWorkflow =
   | 'generate'
+  | 'image_edit'
   | 'inpaint'
   | 'outpaint'
   | 'upscale'
@@ -1299,6 +1308,7 @@ export interface ModelOptions {
   minimax_h3_text_encoder_default?: string
   minimax_h3_video_vae_choices?: { value: 'auto' | 'full' | 'full_int8' | 'lightvae' | 'lightvae_int8'; label: string; description?: string }[] | null
   minimax_h3_video_vae_default?: 'auto'
+  minimax_h3_reference_compression?: { blocked_attention: string[] } | null
   ltx25_video_vae_choices?: {
     value: 'fast' | 'nad'
     label: string
@@ -1992,6 +2002,11 @@ export interface LlmStatus {
   device: string | null
   provider: string
   mtp_acceleration?: boolean
+  runtime?: 'wangp'
+  quantization?: string
+  context_tokens?: number
+  speculative_decoding?: 'off' | 'mtp' | 'dflash2'
+  fast_cpu_experts?: boolean
 }
 
 /** Live hardware telemetry for the sidebar status indicators.
@@ -2020,6 +2035,7 @@ export interface LlmModelOption {
   label: string
   size_hint: string
   supports_mtp?: boolean
+  cuda_only?: boolean
 }
 
 export interface AudioBeat {

@@ -2,22 +2,34 @@
 from __future__ import annotations
 
 import re
+from collections.abc import Iterable
 from typing import Any
 
 _DIALOGUE_TAG_RE = re.compile(r"<d(?:\s+[^>]*)?>(.*?)</d>", re.IGNORECASE | re.DOTALL)
 _SPEECH_VERB_RE = re.compile(
     r"\b(?:say|says|said|ask|asks|asked|reply|replies|replied|respond|responds|"
-    r"responded|responding|answer|answers|answered|speak|speaks|spoke|shout|shouts|shouted|"
-    r"yell|yells|yelled|whisper|whispers|whispered|exclaim|exclaims|exclaimed|"
+    r"responded|responding|answer|answers|answered|speak|speaks|spoke|"
+    r"shout(?:s|ed|ing)?|yell(?:s|ed|ing)?|whisper(?:s|ed|ing)?|"
+    r"scream(?:s|ed|ing)?|exclaim|exclaims|exclaimed|"
     r"murmur|murmurs|murmured|call|calls|called|cry|cries|cried|add|adds|added|"
     r"remark|remarks|remarked|state|states|stated|declare|declares|declared|"
-    r"warn|warns|warned|demand|demands|demanded|tell|tells|told|telling|"
+    r"warn(?:s|ed|ing)?|remind(?:s|ed|ing)?|advis(?:e|es|ed|ing)|"
+    r"instruct(?:s|ed|ing)?|urg(?:e|es|ed|ing)|inform(?:s|ed|ing)?|"
+    r"demand|demands|demanded|tell|tells|told|telling|"
     r"saying|speaking|asking|replying|explains?|explained|explaining|"
-    r"informs?|informed|announces?|announced|calls?\s+out|called\s+out|"
+    r"announces?|announced|calls?\s+out|called\s+out|"
+    # "Continues walking" is action. The bare attribution must reach the line.
+    r"continue[sd]?(?=\s*(?:(?:<Subject\s+\d+>|\(S\d+\)|[,:\-–—])\s*)*$)|"
     r"mumbl(?:es?|ed|ing)|murmuring|mutter(?:s|ed|ing)?|muffl(?:es?|ed|ing)|"
     r"sings?|singing|sang|raps?|rapping|narrat(?:es?|ed|ing))\b",
     re.IGNORECASE,
 )
+_DIRECT_RECIPIENT_SPEECH_VERBS = {
+    "ask", "asks", "asked", "asking", "tell", "tells", "told", "telling",
+    "inform", "informs", "informed", "informing", "warn", "warns", "warned", "warning",
+    "remind", "reminds", "reminded", "reminding", "advise", "advises", "advised", "advising",
+    "instruct", "instructs", "instructed", "instructing", "urge", "urges", "urged", "urging",
+}
 _POSSESSIVE_SPEECH_LABEL_RE = re.compile(
     r"['’]s\s+(?:voice|reply|whisper|answer|response)\s*[:,\-–—]\s*$",
     re.IGNORECASE,
@@ -34,6 +46,10 @@ _POSSESSIVE_EYES_ACTION_RE = re.compile(
 )
 _DIALOGUE_OWNER_NAME_RE = re.compile(
     r"(?<!\w)([A-Z][A-Za-z0-9_'’-]*(?:\s+[A-Z][A-Za-z0-9_'’-]*){0,3})(?!\w)"
+)
+_RELATIVE_SPEECH_OWNER_RE = re.compile(
+    _DIALOGUE_OWNER_NAME_RE.pattern + r"(?:[ \t]*,[ \t]*|[ \t]+)"
+    r"(?i:who[ \t]+(?:(?:then|[\w-]+ly)[ \t]+)?)$"
 )
 _DIALOGUE_OWNER_LEADING_WORDS = {
     "a", "after", "an", "and", "as", "at", "both", "during", "from",
@@ -248,6 +264,46 @@ def _ref2va_alias_values(item: dict, fallback_role: str = "") -> list[str]:
     return values
 
 
+Ref2VASpeakerAliases = dict[str, int | None]
+
+
+def build_ref2va_speaker_aliases(
+    names: Iterable[tuple[int, str]],
+    exact_candidates: dict[str, set[int]] | None = None,
+) -> Ref2VASpeakerAliases:
+    """Add first-name speech cues without using them to pair physical media.
+
+    Full labels (including single-word names) take priority. Keep collisions
+    visible as ambiguous so a shared first name cannot become an unnamed guest
+    or inherit some other character's voice.
+    """
+    exact = {alias: set(subjects) for alias, subjects in (exact_candidates or {}).items()}
+    short: dict[str, set[int]] = {}
+    for subject, name in names:
+        for alias in _ref2va_alias_values({"character_name": name}):
+            exact.setdefault(alias, set()).add(subject)
+        plain_name = str(name or "").strip()
+        parts = plain_name.split()
+        if len(parts) < 2 or not _DIALOGUE_OWNER_NAME_RE.fullmatch(plain_name):
+            continue
+        first_name = parts[0].casefold()
+        if first_name in _DIALOGUE_OWNER_LEADING_WORDS or is_h3_production_label(first_name):
+            continue
+        alias = _ref2va_alias_values({"character_name": first_name})[0]
+        short.setdefault(alias, set()).add(subject)
+    for alias, subjects in short.items():
+        exact.setdefault(alias, subjects)
+    return {
+        alias: next(iter(subjects)) if len(subjects) == 1 else None
+        for alias, subjects in exact.items()
+    }
+
+
+def is_ambiguous_ref2va_speaker(name: str, aliases: Ref2VASpeakerAliases) -> bool:
+    return any(alias in aliases and aliases[alias] is None
+               for alias in _ref2va_alias_values({"character_name": name}))
+
+
 def _has_unintroduced_possessive_cue_name(value: str) -> bool:
     """Return whether a proper name appears as a new subject in a cue."""
     object_preposition = re.compile(
@@ -355,10 +411,10 @@ def _is_ref2va_possessive_speech_attribution(
     )
 
 
-def _ref2va_alias_occurrences(source: str, aliases: dict[str, int]):
+def _ref2va_alias_occurrences(source: str, aliases: Ref2VASpeakerAliases):
     occurrences: list[tuple[int, int, str, int]] = []
     for alias, subject in aliases.items():
-        if is_h3_production_label(alias):
+        if subject is None or is_h3_production_label(alias):
             continue
         alias_pattern = r"[\s_-]*".join(re.escape(char) for char in alias)
         for match in re.finditer(
@@ -392,6 +448,23 @@ def _clean_ref2va_dialogue_owner_name(value: str) -> str:
     return candidate
 
 
+def _ref2va_relative_speech_owner(before_verb: str) -> str:
+    """Find the speaker in a direct relative clause such as "Sam, who says"."""
+    match = _RELATIVE_SPEECH_OWNER_RE.search(before_verb)
+    if not match:
+        return ""
+    name = _clean_ref2va_dialogue_owner_name(match.group(1))
+    if re.search(r"['’]s$", name, re.IGNORECASE) or is_h3_production_label(name):
+        return ""
+    return name
+
+
+def _ref2va_subject_for_owner(owner: str, aliases: Ref2VASpeakerAliases) -> int | None:
+    subjects = {aliases.get(alias) for alias in _ref2va_alias_values({"character_name": owner})}
+    subjects.discard(None)
+    return next(iter(subjects)) if len(subjects) == 1 else None
+
+
 def _responding_gerund_object_spans(clause: str, occurrences, verb: re.Match) -> set[tuple[int, int]]:
     """Exclude prepositional object lists only for a responding gerund."""
     if verb.group(0).casefold() != "responding":
@@ -422,6 +495,47 @@ def _responding_gerund_object_spans(clause: str, occurrences, verb: re.Match) ->
             object_indexes.add(index)
             previous_index = index
     return {spans[index] for index in object_indexes}
+
+
+def _prior_speech_recipient_object_spans(
+    clause: str,
+    occurrences,
+    final_verb: re.Match,
+) -> set[tuple[int, int]]:
+    """Exclude direct recipients of earlier speech verbs from the final subject.
+
+    In ``Alex asks Sam a question and then says ...``, Sam is the recipient of
+    ``asks``; Alex remains the speaker for the later line. A repeated name in
+    a later subject cue (``Alex asks Sam, then Sam replies ...``) remains a
+    candidate because only the first, directly attached object is excluded.
+    """
+
+    object_spans: set[tuple[int, int]] = set()
+    for prior_verb in _SPEECH_VERB_RE.finditer(clause, 0, final_verb.start()):
+        if prior_verb.group(0).casefold() not in _DIRECT_RECIPIENT_SPEECH_VERBS:
+            continue
+        direct = []
+        for occurrence in occurrences:
+            start, end = occurrence[0], occurrence[1]
+            if start < prior_verb.end() or end > final_verb.start():
+                continue
+            gap = clause[prior_verb.end():start]
+            if not re.fullmatch(r"\s*(?:,\s*)?(?:\w+ly\s+)?", gap):
+                continue
+            direct.append((start, end))
+        if not direct:
+            continue
+
+        first_start = min(start for start, _end in direct)
+        first_spans = {(start, end) for start, end in direct if start == first_start}
+        for start, end in first_spans:
+            tail = clause[end:final_verb.start()]
+            # ``Alex tells Sam to answer ...`` makes Sam the subject of the
+            # infinitive. Keep that explicit speaker cue available.
+            if re.match(r"\s+to\s+$", tail, re.IGNORECASE):
+                continue
+            object_spans.add((start, end))
+    return object_spans
 
 
 def _has_coordinated_responding_subject(
@@ -457,6 +571,25 @@ def _has_coordinated_responding_subject(
     return bool(re.fullmatch(
         r"\s*(?:,\s*)?(?:and|&)\s*", gap, re.IGNORECASE,
     ))
+
+
+# A tagged listener can appear between the grammatical speaker and speech verb.
+_REF2VA_LISTENER_PREFIX = re.compile(
+    r"\b(?:to|at|towards?|with|beside|near|behind)\s+(?:<Subject\s+\d+>\s*\(?\s*)?$",
+    re.IGNORECASE,
+)
+
+
+def _ref2va_attribution_after_dialogue(clause: str, following: str) -> str:
+    """Keep a new reaction from overriding the line's leading speaker cue."""
+    if re.match(r"\s*[,;:\-–—]", following):
+        return following
+    if _SPEECH_VERB_RE.search(clause) or re.search(
+        r"(?:<Subject\s+\d+>|\(S\d+\))\s*$", clause, flags=re.IGNORECASE,
+    ):
+        return ""
+    return following
+
 
 def _resolve_ref2va_dialogue_owner_name(
     source: str,
@@ -533,6 +666,7 @@ def _resolve_ref2va_dialogue_owner_name(
             return name
 
     # Postposed attribution: ``<d>...</d>, replies Rachel``.
+    after = _ref2va_attribution_after_dialogue(clause, after)
     after_verb = re.match(
         rf"\s*[,;:\-–—]?\s*({_SPEECH_VERB_RE.pattern})",
         after,
@@ -561,28 +695,33 @@ def _resolve_ref2va_dialogue_owner_name(
     verbs = list(_SPEECH_VERB_RE.finditer(clause))
     if verbs:
         verb = verbs[-1]
+        # The relative clause gives its own speaker: "Alex lands next to Sam, who replies".
+        relative_owner = _ref2va_relative_speech_owner(clause[:verb.start()])
+        if relative_owner:
+            return relative_owner
         owner_occurrences = occurrences(clause)
         responding_objects = _responding_gerund_object_spans(
             clause, owner_occurrences, verb,
         )
+        recipient_objects = _prior_speech_recipient_object_spans(
+            clause, owner_occurrences, verb,
+        )
+        object_spans = responding_objects | recipient_objects
         if _has_coordinated_responding_subject(
             clause, owner_occurrences, verb, responding_objects,
         ):
             return ""
         candidates = []
         for start, end, name in owner_occurrences:
-            if end > verb.start() or (start, end) in responding_objects:
+            if end > verb.start() or (start, end) in object_spans:
                 continue
-            leading = clause[max(0, start - 32):start]
-            is_object = bool(re.search(
-                r"(?:\bto|\bat|\btoward|\btowards|\bwith|\bbeside|\bnear|\bbehind)\s+$",
-                leading,
-                re.IGNORECASE,
-            ))
+            is_object = bool(_REF2VA_LISTENER_PREFIX.search(clause[:start]))
             candidates.append((is_object, verb.start() - end, -(end - start), name))
         non_objects = [candidate for candidate in candidates if not candidate[0]]
         if non_objects:
             return min(non_objects)[-1]
+        if candidates and re.search(r"<Subject\s+\d+>", clause, re.IGNORECASE):
+            return ""
         if candidates:
             return min(candidates)[-1]
 
@@ -603,7 +742,7 @@ def _resolve_ref2va_dialogue_speaker(
     source: str,
     dialogue_start: int,
     dialogue_end: int,
-    speaker_aliases: dict[str, int],
+    speaker_aliases: Ref2VASpeakerAliases,
     valid_subjects: set[int],
 ) -> int | None:
     """Resolve a dialogue speaker from natural-language cues around one line."""
@@ -651,8 +790,9 @@ def _resolve_ref2va_dialogue_speaker(
         ):
             return subject
 
-    # Postposed attribution is highly specific and takes precedence over an
-    # unrelated speech verb in the preceding sentence.
+    # Postposed attribution belongs to this turn when it is attached to the
+    # dialogue or the clause has no leading speaker cue.
+    after = _ref2va_attribution_after_dialogue(clause, after)
     after_verb = re.match(
         rf"\s*[,;:\-–—]?\s*({_SPEECH_VERB_RE.pattern})",
         after,
@@ -680,16 +820,23 @@ def _resolve_ref2va_dialogue_speaker(
     verbs = list(_SPEECH_VERB_RE.finditer(clause))
     if verbs:
         verb = verbs[-1]
+        relative_owner = _ref2va_relative_speech_owner(clause[:verb.start()])
+        if relative_owner:
+            return _ref2va_subject_for_owner(relative_owner, speaker_aliases)
         responding_objects = _responding_gerund_object_spans(
             clause, occurrences, verb,
         )
+        recipient_objects = _prior_speech_recipient_object_spans(
+            clause, occurrences, verb,
+        )
+        object_spans = responding_objects | recipient_objects
         if _has_coordinated_responding_subject(
             clause, occurrences, verb, responding_objects,
         ):
             return None
         candidates = []
         for start, end, alias, subject in occurrences:
-            if end > verb.start() or (start, end) in responding_objects:
+            if end > verb.start() or (start, end) in object_spans:
                 continue
             leading = clause[max(0, start - 28):start]
             is_object = bool(re.search(
@@ -709,12 +856,7 @@ def _resolve_ref2va_dialogue_speaker(
     # adds ..." incorrectly gives Jordan Alex's saved identity and voice.
     owner = _resolve_ref2va_dialogue_owner_name(source, dialogue_start, dialogue_end)
     if owner:
-        owner_subjects = {
-            speaker_aliases[alias]
-            for alias in _ref2va_alias_values({"character_name": owner})
-            if alias in speaker_aliases
-        }
-        return next(iter(owner_subjects)) if len(owner_subjects) == 1 else None
+        return _ref2va_subject_for_owner(owner, speaker_aliases)
 
     # A manually authored Context-IR prompt may put the <d> tag in the sentence
     # after the named performance cue, for example: ``Yoda nods. He answers.
@@ -942,7 +1084,7 @@ def _ref2va_marker_is_another_speaker_object(
     dialogue_start: int,
     marker: re.Match | None,
     dialogue_subject: int | None,
-    speaker_aliases: dict[str, int],
+    speaker_aliases: Ref2VASpeakerAliases,
 ) -> bool:
     """Do not learn a marker from a referenced name used as a speech object."""
 
@@ -958,7 +1100,7 @@ def _ref2va_marker_is_another_speaker_object(
     attached_subjects = {
         speaker_aliases[alias]
         for alias in _ref2va_alias_values({"character_name": attached_name.group(1)})
-        if alias in speaker_aliases
+        if speaker_aliases.get(alias) is not None
     }
     if len(attached_subjects) != 1 or dialogue_subject in attached_subjects:
         return False
@@ -1001,7 +1143,7 @@ def _ref2va_owner_identity(owner: tuple[int | None, str]) -> tuple[str, Any]:
 def _resolve_ref2va_dialogue_owners(
     source: str,
     spans: list[tuple[int, int, str]],
-    speaker_aliases: dict[str, int],
+    speaker_aliases: Ref2VASpeakerAliases,
     valid_subjects: set[int],
     *,
     strict: bool,
@@ -1118,6 +1260,8 @@ def _resolve_ref2va_dialogue_owners(
             raise _ambiguous_ref2va_dialogue_error(words)
         if subject is None and not owner and len(valid_subjects) > 1 and strict:
             raise _ambiguous_ref2va_dialogue_error(words)
+        if subject is None and strict and is_ambiguous_ref2va_speaker(owner, speaker_aliases):
+            raise _ambiguous_ref2va_dialogue_error(words)
 
         current = (subject if subject in valid_subjects else None, owner)
         if raw_marker is not None:
@@ -1153,7 +1297,7 @@ def _resolve_ref2va_dialogue_owners(
 def resolve_ref2va_dialogue_owners(
     source: str,
     spans: list[tuple[int, int, str]],
-    speaker_aliases: dict[str, int],
+    speaker_aliases: Ref2VASpeakerAliases,
     valid_subjects: set[int],
 ) -> list[tuple[int | None, str]]:
     """Resolve dialogue spans with prompt-local Subject/S proof.
