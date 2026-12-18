@@ -2572,7 +2572,10 @@ class family_handler:
             # shared task normalizer uses this capability string as an
             # allowlist.  Omitting it caused Studio Extend to retain the path
             # in metadata while silently stripping the source before H3 ran.
-            "image_prompt_types_allowed": "" if omni_reference else "TSEV",
+            # Ref2VA continues a source the same way it continues its own
+            # windows (motion history + boundary frame + stereo tail), so
+            # Studio Extend must keep ``V`` for Omni too.
+            "image_prompt_types_allowed": "V" if omni_reference else "TSEV",
             "end_frames_always_enabled": not omni_reference,
             # FL2VA can pin additional pictures to exact target positions.
             # Maestro exposes this through the unified Frame strip instead of

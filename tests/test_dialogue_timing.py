@@ -15,6 +15,7 @@ from services.director.h3_dialogue import (
 from services.h3_story_ledger import (
     H3DialogueTimingError,
     _prepare_render_dialogue_schedule,
+    _split_dialogue_text_for_capacities,
 )
 from services.director.schema import ShotPlan
 from services.director.validators.shot_validator import validate_shot_plan
@@ -100,6 +101,24 @@ class DialogueTimingTests(unittest.TestCase):
                 self.assertEqual(bool(warnings), count == 31)
                 if warnings:
                     self.assertIn('budget 30 words at 3 words/sec', warnings[0])
+
+    def test_split_keeps_standalone_and_opening_punctuation_at_window_breaks(self):
+        cases = [
+            ("I told you already — but you never listen", [4, 20]),
+            ('She said, "Go now, before they come"', [2, 20]),
+            ("Wait ... we can still fix this", [1, 20]),
+            ("Look (over there) now please", [1, 20]),
+            ("No - stop, please stop it now", [1, 20]),
+        ]
+        for text, capacities in cases:
+            with self.subTest(text=text):
+                fragments = _split_dialogue_text_for_capacities(text, capacities)
+                self.assertEqual(len(fragments), 2)
+                self.assertEqual(" ".join(fragments), text)
+        self.assertEqual(
+            _split_dialogue_text_for_capacities('She said, "Go now, before they come"', [2, 20]),
+            ["She said,", '"Go now, before they come"'],
+        )
 
 
 if __name__ == "__main__":

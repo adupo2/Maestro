@@ -2785,7 +2785,11 @@ def _validate_h3_lora_selection(model_def: dict, params: dict) -> None:
         from models.minimax_h3.viggle_remake import validate_aligned_guide_lora_names
 
         validate_aligned_guide_lora_names(paths)
-    if model_def.get("minimax_h3_accelerators_allowed") is False:
+    # BFS Aligned Swap's validator above admits only its own pinned Turbo.
+    if (
+        model_def.get("minimax_h3_accelerators_allowed") is False
+        and not model_def.get("minimax_h3_aligned_guide")
+    ):
         from models.minimax_h3.turbo import find_minimax_h3_accelerators
 
         if find_minimax_h3_accelerators(paths):
@@ -4185,6 +4189,66 @@ def _release_download_target(download_id: str, target_path: str):
             _download_target_reservations.pop(normalized, None)
 
 
+def _download_source_key(meta):
+    """Identity of the upstream asset a sidecar (or download) describes."""
+    if not isinstance(meta, dict):
+        return None
+    if meta.get("source") == "huggingface":
+        repo_id = meta.get("repoId")
+        return ("huggingface", str(repo_id)) if repo_id else None
+    model_id, version_id = meta.get("modelId"), meta.get("versionId")
+    if model_id in (None, "") or version_id in (None, ""):
+        return None
+    return ("civitai", str(model_id), str(version_id))
+
+
+def _existing_download_source_key(path: str):
+    sidecar_path = os.path.splitext(path)[0] + ".civitai.json"
+    try:
+        with open(sidecar_path, "r", encoding="utf-8") as handle:
+            return _download_source_key(json.load(handle))
+    except (OSError, ValueError):
+        return None
+
+
+def _reserve_free_download_target(download_id: str, target_path: str, source_key=None):
+    """Reserve `target_path`, or `<stem>_N<ext>` when that name is taken.
+
+    A name is taken when a file (or its .civitai.json sidecar) already exists
+    for a different asset, or another download has reserved it. Re-downloading
+    the same asset (matching `source_key`) reuses the name so it refreshes in
+    place. Returns (path, reservation), or (None, None) when the same asset is
+    already being written by another download.
+    """
+    directory, name = os.path.split(target_path)
+    stem, extension = os.path.splitext(name)
+    owner = str(download_id)
+    for index in range(1, 10000):
+        candidate = target_path if index == 1 else os.path.join(directory, f"{stem}_{index}{extension}")
+        if os.path.lexists(candidate) and not os.path.isfile(candidate):
+            continue
+        sidecar_path = os.path.splitext(candidate)[0] + ".civitai.json"
+        taken = os.path.lexists(candidate) or os.path.lexists(sidecar_path)
+        if taken and (source_key is None or _existing_download_source_key(candidate) != source_key):
+            continue
+        normalized = _normalize_download_target(candidate)
+        with _civitai_download_lock:
+            current_owner = _download_target_reservations.get(normalized)
+            if current_owner is not None:
+                # Our own reservations are taken too: two archive members
+                # must never be numbered onto the same final path.
+                other = _civitai_downloads.get(current_owner) or {}
+                if (
+                    current_owner != owner and source_key is not None
+                    and other.get("_source_key") == source_key
+                ):
+                    return None, None
+                continue
+            _download_target_reservations[normalized] = owner
+        return candidate, normalized
+    raise RuntimeError(f"No free filename is available for {name}")
+
+
 def _validate_safetensors_payload(path: str):
     """Apply Maestro's minimum-size and header checks to a safetensors file."""
     file_size = os.path.getsize(path)
@@ -4242,8 +4306,13 @@ def _extract_civitai_archive(
     download_id: str,
     reserved_targets: set,
     partial_paths: set,
+    source_key=None,
 ) -> list[str]:
-    """Validate and atomically publish every selected member of a ZIP."""
+    """Validate and atomically publish every selected member of a ZIP.
+
+    A member whose name matches a different, already-installed asset is
+    published under a numbered name instead of replacing it.
+    """
     import zipfile
 
     prepared = []
@@ -4275,10 +4344,13 @@ def _extract_civitai_archive(
                 )
             seen_targets.add(normalized_target)
 
-            reservation = _reserve_download_target(download_id, final_path)
+            requested_name = os.path.basename(final_path)
+            final_path, reservation = _reserve_free_download_target(
+                download_id, final_path, source_key,
+            )
             if reservation is None:
                 raise RuntimeError(
-                    f"Another download is already writing {os.path.basename(final_path)}"
+                    f"Another download is already writing {requested_name}"
                 )
             reserved_targets.add(reservation)
             os.makedirs(os.path.dirname(final_path), exist_ok=True)
@@ -5220,11 +5292,23 @@ def _run_civitai_download(download_id: str):
             refresh_civitai_download_url,
         )
         api_key = wgp.server_config.get("services", {}).get("civitai_api_key", "")
-        save_path = os.path.join(target_dir, filename)
-        reserved_target = _reserve_download_target(download_id, save_path)
+        # Never replace a different LoRA/checkpoint that shares this filename:
+        # take a numbered name instead. The choice is deterministic, so a
+        # retried download picks the same name and resumes its partial.
+        requested_filename = filename
+        source_key = _download_source_key(
+            {"modelId": dl.get("_model_id"), "versionId": dl.get("_version_id")}
+        )
+        _update_download_record(download_id, _source_key=source_key)
+        save_path, reserved_target = _reserve_free_download_target(
+            download_id, os.path.join(target_dir, filename), source_key,
+        )
         if reserved_target is None:
             raise RuntimeError(f"Another download is already writing {filename}")
         reserved_targets.add(reserved_target)
+        if os.path.basename(save_path) != filename:
+            filename = os.path.basename(save_path)
+            _update_download_record(download_id, filename=filename)
         resume_target = save_path
         partial_path, _resume_sidecar_path = civitai_resume_paths(resume_target)
         resume_partial_path = partial_path
@@ -5281,13 +5365,14 @@ def _run_civitai_download(download_id: str):
         downloaded = os.path.getsize(partial_path)
         total = transfer["total"]
 
-        if remote_filename["value"] and remote_filename["value"] != filename:
-            remote_path = os.path.join(target_dir, remote_filename["value"])
-            remote_reservation = _reserve_download_target(download_id, remote_path)
+        if remote_filename["value"] and remote_filename["value"] != requested_filename:
+            remote_path, remote_reservation = _reserve_free_download_target(
+                download_id, os.path.join(target_dir, remote_filename["value"]), source_key,
+            )
             if remote_reservation is None:
                 raise RuntimeError(f"Another download is already writing {remote_filename['value']}")
             reserved_targets.add(remote_reservation)
-            filename = remote_filename["value"]
+            filename = os.path.basename(remote_path)
             save_path = remote_path
             _update_download_record(download_id, filename=filename)
 
@@ -5377,6 +5462,7 @@ def _run_civitai_download(download_id: str):
                 download_id,
                 reserved_targets,
                 partial_paths,
+                source_key=source_key,
             )
             # Delete the archive only after every selected member has passed
             # path, size, payload, reservation, and atomic-publish checks.
@@ -5947,23 +6033,41 @@ async def hf_import_lora(request: Request):
         # shows the user-visible name we'll write to disk, not the generic
         # HF repo name.
         dl_id = f"hf_{uuid.uuid4().hex}"
+        source_key = _download_source_key({"source": "huggingface", "repoId": repo_id})
         with _civitai_download_lock:
             _civitai_downloads[dl_id] = _new_download_record(
                 dl_id,
                 disk_filename,
                 target_dir=lora_dir,
                 model_name=sidecar["name"],
+                _source_key=source_key,
             )
+
+        # Reserve the final name now so the response reports it. A different
+        # LoRA already installed under this filename keeps its file; this one
+        # gets a numbered name. The worker releases the reservation.
+        save_path, reserved_target = _reserve_free_download_target(
+            dl_id, save_path, source_key,
+        )
+        if reserved_target is None:
+            with _civitai_download_lock:
+                _civitai_downloads.pop(dl_id, None)
+            return JSONResponse(
+                {"error": f"Another download is already writing {disk_filename}"},
+                status_code=409,
+            )
+        if os.path.basename(save_path) != disk_filename:
+            print(
+                f"[HF Import] '{disk_filename}' already holds a different LoRA; "
+                f"saving as '{os.path.basename(save_path)}'"
+            )
+            disk_filename = os.path.basename(save_path)
+            sidecar_path = os.path.splitext(save_path)[0] + ".civitai.json"
+            _update_download_record(dl_id, filename=disk_filename)
 
         def _do_download():
             partial_path = None
-            reserved_target = None
             try:
-                reserved_target = _reserve_download_target(dl_id, save_path)
-                if reserved_target is None:
-                    raise RuntimeError(
-                        f"Another download is already writing {disk_filename}"
-                    )
                 partial_path = f"{save_path}.{uuid.uuid4().hex}.part"
                 dl_resp = requests.get(download_url, stream=True, timeout=30)
                 dl_resp.raise_for_status()
@@ -6039,8 +6143,11 @@ async def hf_import_lora(request: Request):
                 if reserved_target is not None:
                     _release_download_target(dl_id, reserved_target)
 
-        import threading
-        _start_import_download_worker(dl_id, lambda _download_id: _do_download())
+        try:
+            _start_import_download_worker(dl_id, lambda _download_id: _do_download())
+        except Exception:
+            _release_download_target(dl_id, reserved_target)
+            raise
 
         return {
             "status": "downloading",
@@ -10211,6 +10318,7 @@ async def llm_plan_h3_sequence(request: Request):
             lora_system_hint=_active_lora_hint(str(body.get("model_type") or ""), body.get("activated_loras")),
             retry_plan=body.get("retry_plan"),
             source_audio_transcript=source_audio_transcript,
+            continuation_context=str(body.get("continuation_context") or ""),
         )
         result["effective_window_frames"] = effective_clip_frames
         if sequence_adjustment:

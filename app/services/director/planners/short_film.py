@@ -9956,14 +9956,47 @@ SCREENPLAY:
                 image_paths=[],
                 json_schema=patch_schema,
             )
+            proposal = patches[0] if isinstance(patches, list) and len(patches) == 1 else patches
             try:
-                proposal = patches[0] if isinstance(patches, list) and len(patches) == 1 else patches
                 repaired_rows = apply_compact_source_physical_patch(rows, proposal)
             except ValueError as error:
+                salvaged_rows = None
+                if "targets unknown physical fact key" in str(error):
+                    # Small planners often change a fact they never seeded.
+                    # Establish it only with direct source proof, otherwise
+                    # leave it untracked, then hold the result to the full
+                    # validators below; never invent a from-state.
+                    try:
+                        salvaged_rows = apply_compact_source_physical_patch(
+                            rows, proposal,
+                            source_contract=source_contract,
+                            salvage_unknown_keys=True,
+                        )
+                    except ValueError:
+                        salvaged_rows = None
+                if salvaged_rows is not None:
+                    salvage_issues = source_contract_issues(
+                        salvaged_rows, source_contract, require_ids=True,
+                    )
+                    salvage_issues.extend(validate_physical_state_sequence(salvaged_rows))
+                    if not salvage_issues:
+                        print(
+                            "[ShortFilmPlanner] Applied the contract patch after "
+                            "establishing source-proven facts and leaving "
+                            "unprovable untracked changes out."
+                        )
+                        return salvaged_rows, patch_attempt + 1
                 # The patch is atomic. Feedback stays tied to the original rows
                 # and never treats a rejected proposal as the new baseline.
+                hint = (
+                    " To fix this: add that key to initial_facts only if it is true "
+                    "at the first shot's opening; otherwise mark the transition "
+                    "operation='establish' on the exact event that creates it, or "
+                    "remove the transition."
+                    if "targets unknown physical fact key" in str(error) else ""
+                )
                 patch_issues = [
-                    "Compact patch was not applied: " + str(error),
+                    "Compact patch was not applied: " + str(error) + hint,
                     *["Unrepaired original-plan issue: " + issue for issue in issues],
                 ]
             else:

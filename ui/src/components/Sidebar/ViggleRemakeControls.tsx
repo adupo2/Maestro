@@ -1,5 +1,5 @@
 import { useCallback, useMemo, useRef, useState } from 'react'
-import { Film, ImagePlus, Loader2, Upload, WandSparkles, X } from 'lucide-react'
+import { Film, ImagePlus, Loader2, Upload, WandSparkles, X, Zap } from 'lucide-react'
 import { useStore } from '../../stores/useStore'
 import { loadMediaInput } from '../../lib/mediaInput'
 import { VideoTimelineSelector } from '../shared/VideoTimelineSelector'
@@ -24,6 +24,22 @@ function sourceUrl(path: string): string {
 
 function defaultTrim(duration: number): { start: number; end: number } {
   return { start: DEFAULT_TRIM_START, end: Math.min(DEFAULT_TRIM_END, Math.max(0, duration)) }
+}
+
+// The H3 limit is on the selected span, not on where it sits in the source:
+// any 3.75–14.375 s window of a longer video is valid. The edge that moved
+// keeps its position, and the other edge follows when the span limit is hit.
+function clampTrimRange(start: number, end: number, duration: number, moved: 'start' | 'end'): { start: number; end: number } {
+  const videoEnd = duration > 0 ? duration : Number.POSITIVE_INFINITY
+  const minSpan = Math.min(MIN_TRIM_DURATION, duration > 0 ? duration : MIN_TRIM_DURATION)
+  if (moved === 'start') {
+    const safeStart = Math.max(0, Math.min(start, videoEnd - minSpan))
+    const safeEnd = Math.max(safeStart + minSpan, Math.min(end, videoEnd, safeStart + MAX_TRIM_DURATION))
+    return { start: safeStart, end: safeEnd }
+  }
+  const safeEnd = Math.min(videoEnd, Math.max(end, minSpan))
+  const safeStart = Math.min(safeEnd - minSpan, Math.max(start, 0, safeEnd - MAX_TRIM_DURATION))
+  return { start: safeStart, end: safeEnd }
 }
 
 function nextFrameTime(times: number[], start: number, end: number): number {
@@ -135,12 +151,9 @@ export function ViggleRemakeControls({ aligned = false }: { aligned?: boolean })
     }
   }, [frameLimit, frames, trimStart, trimEnd, writeFrames])
 
-  const handleTrimChange = useCallback((start: number, end: number) => {
+  const handleTrimChange = useCallback((start: number, end: number, moved: 'start' | 'end') => {
     if (!Number.isFinite(start) || !Number.isFinite(end)) return
-    const maxEnd = Math.min(MAX_TRIM_DURATION, duration > 0 ? duration : MAX_TRIM_DURATION)
-    const minSpan = Math.min(MIN_TRIM_DURATION, maxEnd)
-    const safeStart = Math.max(0, Math.min(start, maxEnd - minSpan))
-    const safeEnd = Math.min(maxEnd, Math.max(safeStart + minSpan, end))
+    const { start: safeStart, end: safeEnd } = clampTrimRange(start, end, duration, moved)
     setParam('viggle_trim_start', safeStart)
     setParam('viggle_trim_end', safeEnd)
     setSelectedFrameTime(current => Math.max(safeStart, Math.min(safeEnd - 1 / 24, current)))
@@ -262,24 +275,22 @@ export function ViggleRemakeControls({ aligned = false }: { aligned?: boolean })
                 startTime={trimStart}
                 endTime={trimEnd}
                 playheadTime={selectedFrameTime}
-                onStartChange={start => handleTrimChange(start, trimEnd)}
-                onEndChange={end => handleTrimChange(trimStart, end)}
+                onStartChange={start => handleTrimChange(start, trimEnd, 'start')}
+                onEndChange={end => handleTrimChange(trimStart, end, 'end')}
                 onPlayheadChange={setSelectedFrameTime}
                 onMetadata={metadataDuration => {
                   if (!Number.isFinite(metadataDuration) || metadataDuration <= 0) return
                   useStore.setState({ editVideoDuration: metadataDuration })
                   const current = useStore.getState().params
                   const fallback = defaultTrim(metadataDuration)
-                  const maxEnd = Math.min(MAX_TRIM_DURATION, metadataDuration)
-                  const minSpan = Math.min(MIN_TRIM_DURATION, maxEnd)
                   const savedStart = Number(current.viggle_trim_start)
                   const savedEnd = Number(current.viggle_trim_end)
-                  const start = Number.isFinite(savedStart)
-                    ? Math.max(0, Math.min(savedStart, maxEnd - minSpan))
-                    : fallback.start
-                  const end = Number.isFinite(savedEnd)
-                    ? Math.min(maxEnd, Math.max(start + minSpan, savedEnd))
-                    : Math.min(maxEnd, Math.max(start + minSpan, fallback.end))
+                  const { start, end } = clampTrimRange(
+                    Number.isFinite(savedStart) ? savedStart : fallback.start,
+                    Number.isFinite(savedEnd) ? savedEnd : fallback.end,
+                    metadataDuration,
+                    'start',
+                  )
                   setParam('viggle_trim_start', start)
                   setParam('viggle_trim_end', end)
                   setSelectedFrameTime(current => Math.max(start, Math.min(end - 1 / 24, current)))
@@ -297,14 +308,14 @@ export function ViggleRemakeControls({ aligned = false }: { aligned?: boolean })
             <div className="grid grid-cols-2 gap-2">
               <label className="text-[9px] text-text-muted">
                 Trim start
-                <input type="number" min="0" max={Math.max(0, trimEnd - MIN_TRIM_DURATION)} step="0.001" value={trimStart}
-                  onChange={event => handleTrimChange(event.currentTarget.valueAsNumber, trimEnd)}
+                <input type="number" min="0" max={duration > 0 ? Math.max(0, duration - MIN_TRIM_DURATION) : undefined} step="0.001" value={trimStart}
+                  onChange={event => handleTrimChange(event.currentTarget.valueAsNumber, trimEnd, 'start')}
                   className="mt-1 w-full rounded-md border border-border bg-bg-primary px-2 py-1.5 text-[10px] text-text-primary" />
               </label>
               <label className="text-[9px] text-text-muted">
                 Trim end
-                <input type="number" min={trimStart + MIN_TRIM_DURATION} max={Math.min(MAX_TRIM_DURATION, duration || MAX_TRIM_DURATION)} step="0.001" value={trimEnd}
-                  onChange={event => handleTrimChange(trimStart, event.currentTarget.valueAsNumber)}
+                <input type="number" min={Math.min(MIN_TRIM_DURATION, duration || MIN_TRIM_DURATION)} max={duration > 0 ? duration : undefined} step="0.001" value={trimEnd}
+                  onChange={event => handleTrimChange(trimStart, event.currentTarget.valueAsNumber, 'end')}
                   className="mt-1 w-full rounded-md border border-border bg-bg-primary px-2 py-1.5 text-[10px] text-text-primary" />
               </label>
             </div>
@@ -408,6 +419,47 @@ export function ViggleRemakeControls({ aligned = false }: { aligned?: boolean })
             event.currentTarget.value = ''
           }} />
       </div>
+
+      {aligned && (
+        <label className="flex cursor-pointer items-start gap-2 rounded-lg border border-border p-2.5">
+          <input type="checkbox" className="mt-0.5" checked={params.bfs_swap_turbo === true}
+            aria-label="Turbo mode, 8 steps"
+            onChange={event => setParam('bfs_swap_turbo', event.currentTarget.checked)} />
+          <span className="min-w-0">
+            <span className="flex items-center gap-1 text-[11px] text-text-primary">
+              <Zap size={12} className="text-amber-400" /> Turbo mode · 8 steps
+            </span>
+            <span className="mt-0.5 block text-[10px] leading-snug text-text-muted">
+              Adds the LightX2V Ref2VA 8-step LoRA (1.4 GB, downloaded on first use) and runs 8 steps instead of 20. Faster, with some loss of detail.
+            </span>
+          </span>
+        </label>
+      )}
+
+      {aligned && (() => {
+        const defaultStrength = params.bfs_swap_turbo === true ? 1.3 : 1.0
+        const strength = Number.isFinite(Number(params.bfs_swap_strength)) && params.bfs_swap_strength != null
+          ? Number(params.bfs_swap_strength) : defaultStrength
+        return (
+          <div className="space-y-1.5 rounded-lg border border-border p-2.5">
+            <div className="flex items-center justify-between gap-2">
+              <label htmlFor="bfs-swap-strength" className="text-[11px] text-text-primary">Identity strength</label>
+              <span className="flex items-center gap-2 text-[10px] text-text-muted">
+                {strength.toFixed(2)}
+                {params.bfs_swap_strength != null && (
+                  <button type="button" className="underline hover:text-text-primary"
+                    onClick={() => setParam('bfs_swap_strength', undefined)}>Reset</button>
+                )}
+              </span>
+            </div>
+            <input id="bfs-swap-strength" type="range" min={0.5} max={2} step={0.05} value={strength}
+              className="w-full" onChange={event => setParam('bfs_swap_strength', Number(event.currentTarget.value))} />
+            <p className="text-[10px] leading-snug text-text-muted">
+              How strongly the replacement character overrides the original. Raise it if hair or face from the source survives; lower it if the image breaks up. Default {defaultStrength.toFixed(1)}{params.bfs_swap_turbo === true ? ' with Turbo' : ''}.
+            </p>
+          </div>
+        )
+      })()}
 
       <div className="flex items-start gap-2 rounded-lg border border-emerald-500/20 bg-emerald-500/5 px-2.5 py-2">
         <Film size={13} className="mt-0.5 shrink-0 text-emerald-400" />

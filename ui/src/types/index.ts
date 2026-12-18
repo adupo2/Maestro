@@ -163,6 +163,10 @@ export interface GenerateParams {
   /** H3 Remake trim bounds in absolute source-video seconds. */
   viggle_trim_start?: number
   viggle_trim_end?: number
+  /** BFS Aligned Swap: stack the pinned 8-step LightX2V Ref2VA Turbo LoRA. */
+  bfs_swap_turbo?: boolean
+  /** BFS Aligned Swap adapter strength; unset uses 1.0, or 1.3 with Turbo. */
+  bfs_swap_strength?: number
   frames_positions?: string
   injection_strength?: number
   settings_version?: number
@@ -304,6 +308,8 @@ export interface GenerateParams {
   h3_window_plan?: H3WindowPlan
   /** Plain user concept retained when a one-clip H3 prompt is enhanced. */
   _h3_original_prompt?: string
+  /** How the clip being extended ends, read from its own sidecar. Planning only. */
+  _extend_source_state?: { path: string; text: string }
   /** Explicitly enable rolling long-form generation for the LTX family. */
   ltx_multi_window?: boolean
   /** Expand one idea faithfully/creatively, or consume one exact line per window. */

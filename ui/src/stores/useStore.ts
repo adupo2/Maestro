@@ -1249,7 +1249,9 @@ export function studioRemakeInputError(state: Pick<AppState, 'params' | 'generat
   const start = Number(params.viggle_trim_start ?? 0)
   const end = Number(params.viggle_trim_end ?? (345 / 24))
   if (!Number.isFinite(start) || !Number.isFinite(end) || start < 0
-    || end - start < 3.75 || end > Math.min(state.editVideoDuration, 345 / 24) + 0.000001) {
+    // The 14.375 s limit is on the span, which may sit anywhere in the source.
+    || end - start < 3.75 || end - start > 345 / 24 + 0.000001
+    || end > state.editVideoDuration + 0.000001) {
     return 'Choose a valid source range.'
   }
   if (!aligned) {
@@ -8873,16 +8875,24 @@ export const useStore = create<AppState>((set, get) => ({
         delete params.viggle_remake_frame_times
         params.video_prompt_type = 'IVU2'
         params.audio_prompt_type = 'K'
+        params.bfs_swap_turbo = state.params.bfs_swap_turbo === true
+        if (state.params.bfs_swap_strength == null) delete params.bfs_swap_strength
       } else {
         params.viggle_remake_frame_times = [...(state.params.viggle_remake_frame_times || [])]
+        delete params.bfs_swap_turbo
+        delete params.bfs_swap_strength
       }
       params.viggle_trim_start = state.params.viggle_trim_start ?? 0
       params.viggle_trim_end = state.params.viggle_trim_end ?? (345 / 24)
       params.image_mode = 0
+      // Remake edits the whole shot; restored settings may hold an empty mask.
+      delete params.video_mask
     } else {
       delete params.viggle_remake_frame_times
       delete params.viggle_trim_start
       delete params.viggle_trim_end
+      delete params.bfs_swap_turbo
+      delete params.bfs_swap_strength
     }
     // Generate and Add to Queue consume the text/plan already visible in Studio.
     // Older saved Auto/Creative settings must not schedule an unseen LLM pass.
@@ -8921,6 +8931,7 @@ export const useStore = create<AppState>((set, get) => ({
     // set again below only when the exact visible H3 window plan is included
     // in this submission.
     delete params._h3_window_plan_reviewed
+    delete params._extend_source_state
     let effectiveH3SequenceClipFrames: number | null = null
     let h3ManualSequencePrompts: string[] | null = null
     let h3ManualFirstLastPrompts: string[] | null = null
@@ -8986,9 +8997,11 @@ export const useStore = create<AppState>((set, get) => ({
         isOmniReference
         && !h3ReferenceSequenceRequested
       )
+      // Omni continues a source exactly like its own windows, so Extend's
+      // source-tail context counts against the first pass for Omni too.
       const isVideoExtend = (
         state.studioVideoWorkflow === 'extend'
-        && !isOmniReference
+        && !!state.continueVideoPath
         && supportsSlidingWindows
       )
       continuationSourceContextFrames = isVideoExtend
@@ -9058,8 +9071,13 @@ export const useStore = create<AppState>((set, get) => ({
         // Ordinary Omni generation is one native pass. Duration is the
         // user's requested pass length; Window Length is only the VRAM-aware
         // default. Never silently shorten a visible Duration merely because
-        // the saved/automatic window state is smaller.
-        requestedFrames = Math.min(maximumFrames, requestedFrames)
+        // the saved/automatic window state is smaller. When extending, the
+        // backend prepends the source tail to this pass; reserve it here so
+        // the extension still fits one native pass.
+        requestedFrames = Math.min(
+          maximumFrames - (isVideoExtend ? continuationSourceContextFrames : 0),
+          requestedFrames,
+        )
       } else if (
         isH3Model
         && !isOmniReference
@@ -9259,9 +9277,16 @@ export const useStore = create<AppState>((set, get) => ({
       }
     }
 
+    // Omni Extend: the source clip's audiovisual tail continues natively while
+    // the References manifest keeps identity and voice. Captured before the
+    // Omni cleanup below resets image_mode.
+    const omniExtend = isOmniReference
+      && state.generationMode === 'video'
+      && (state.studioVideoWorkflow === 'extend' || state.params.image_mode === 3)
+      && !!state.continueVideoPath
     if (isOmniReference) {
       // Ref2VA has its own ordered media manifest. Do not let a saved Frames,
-      // Multi-Shot, Extend, or Blend state silently enter those pipelines.
+      // Multi-Shot, or Blend state silently enter those pipelines.
       params.image_mode = 0
       params.image_prompt_type = ''
       delete params.image_start
@@ -9680,9 +9705,9 @@ export const useStore = create<AppState>((set, get) => ({
     // continue/extend branch below. The continue branch (image_mode === 3
     // + continueVideoPath) re-sets image_prompt_type = "V" wholesale, so
     // stripping here is safe — that branch puts it back.
-    const willEnterContinueBranch = state.generationMode === 'video'
+    const willEnterContinueBranch = omniExtend || (state.generationMode === 'video'
       && (params.image_mode === 3 || state.params.image_mode === 3)
-      && !!state.continueVideoPath
+      && !!state.continueVideoPath)
     if (!willEnterContinueBranch) {
       const ipt = (params.image_prompt_type as string) || ''
       if (ipt.includes('V')) {
@@ -9803,7 +9828,7 @@ export const useStore = create<AppState>((set, get) => ({
     }
 
     // Continue mode: set video_source and image_prompt_type="V"
-    if (!isOmniReference && state.generationMode === 'video' && params.image_mode === 3 && state.continueVideoPath) {
+    if (omniExtend || (!isOmniReference && state.generationMode === 'video' && params.image_mode === 3 && state.continueVideoPath)) {
       params.video_source = state.continueVideoPath
       params.image_prompt_type = 'V'
       params.image_mode = 0
@@ -11819,6 +11844,18 @@ export const useStore = create<AppState>((set, get) => ({
       // Collect images relevant to the CURRENT mode only
       const imagePaths: string[] = []
       let referenceContext: string | undefined
+      // Extend: the new clip starts on the source's final frame, so the
+      // enhanced opening state must describe that frame, not a fresh scene.
+      const extendSourceState = params._extend_source_state
+      const extendContinuationContext = (
+        state.studioVideoWorkflow === 'extend'
+        && !!state.continueVideoPath
+        && extendSourceState?.path === state.continueVideoPath
+        && extendSourceState.text.trim()
+      ) ? 'EXTEND_SOURCE_CONTINUATION: this video continues an existing clip without a cut. '
+        + 'The opening state is exactly how that clip ends; keep every visible change it already shows '
+        + `(appearance, pose, position, held objects, framing, lighting): ${extendSourceState.text.trim()}`
+        : ''
       const isOmniReference = primaryStudioCreate
         ? activeCreateRoute === 'omni'
         : Boolean(
@@ -11850,7 +11887,8 @@ export const useStore = create<AppState>((set, get) => ({
       if (isOmniReference) {
         const inventory = _omniEnhanceInventory(params.minimax_h3_references ?? [])
         imagePaths.push(...inventory.imagePaths)
-        referenceContext = inventory.referenceContext
+        referenceContext = [inventory.referenceContext, extendContinuationContext]
+          .filter(Boolean).join('\n\n') || undefined
       } else if (generationMode === 'image') {
         if (
           (state.studioImageWorkflow === 'inpaint' || state.studioImageWorkflow === 'outpaint')
@@ -12026,6 +12064,7 @@ export const useStore = create<AppState>((set, get) => ({
           ..._sourceAudioTranscriptRequestParams(state),
           camera_coverage: params.minimax_h3_camera_coverage || 'auto',
           planning_style: planningStyle,
+          ...(extendContinuationContext ? { continuation_context: extendContinuationContext } : {}),
         })
         const effectiveClipFrames = plan.effective_window_frames
           || plan.window_frames
@@ -15015,6 +15054,9 @@ export const useStore = create<AppState>((set, get) => ({
       ? Number(p.viggle_trim_start) : undefined
     newParams.viggle_trim_end = p.viggle_trim_end != null && Number.isFinite(Number(p.viggle_trim_end))
       ? Number(p.viggle_trim_end) : undefined
+    newParams.bfs_swap_turbo = p.bfs_swap_turbo === true ? true : undefined
+    newParams.bfs_swap_strength = p.bfs_swap_strength != null && Number.isFinite(Number(p.bfs_swap_strength))
+      ? Number(p.bfs_swap_strength) : undefined
     newParams.frames_positions = (p.frames_positions as string) || ''
     newParams.injection_strength = (p.injection_strength as number) ?? undefined
     newParams.remove_background_images_ref = (p.remove_background_images_ref as number) ?? 0

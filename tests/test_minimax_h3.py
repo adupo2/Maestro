@@ -1569,7 +1569,8 @@ class TestMiniMaxH3Definition(unittest.TestCase):
         self.assertTrue(model_def["sliding_window_exact_total_frames"])
         self.assertTrue(model_def["sliding_window_audio_history"])
         self.assertNotIn("infer_audio_prompt_from_guide", model_def)
-        self.assertEqual(model_def["image_prompt_types_allowed"], "")
+        # Omni accepts only a source video (Studio Extend), never frames.
+        self.assertEqual(model_def["image_prompt_types_allowed"], "V")
         self.assertEqual(
             model_def["omni_reference_limits"],
             {"image": 9, "video": 3, "audio": 3, "total": 12},
@@ -2869,7 +2870,10 @@ class TestMiniMaxH3RuntimeSource(unittest.TestCase):
         # continuation timeline publish as 209 source + 242 new frames.
         self.assertEqual(joined_target(260, 209, 18), 451)
         self.assertEqual(joined_target(260, 0, 0), 260)
-        self.assertIn('"image_prompt_types_allowed": "" if omni_reference else "TSEV"', handler)
+        self.assertIn('"image_prompt_types_allowed": "V" if omni_reference else "TSEV"', handler)
+        # Omni Extend keeps its source instead of starting an unrelated clip.
+        self.assertIn("const omniExtend = isOmniReference", store)
+        self.assertIn("if (omniExtend || (!isOmniReference", store)
         self.assertIn("[MiniMax H3 Extend] Preserving", wgp)
         self.assertIn("joined_output_frame_target", wgp)
         self.assertIn("params.video_source = state.continueVideoPath", store)

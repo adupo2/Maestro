@@ -51,6 +51,16 @@ def adaptive_dialogue_expansion_requested(prompt: str) -> bool:
     marker = "__supplied_line__"
     for line in reversed(locked):
         source = source[:line['source_offset']] + marker + source[line['source_end']:]
+    # With supplied lines, "while talking" or "once she's finished talking"
+    # times an action against those lines; it is not a request for new ones.
+    source = re.sub(
+        r"\b(?:while|as|when|once|after|before|until)\s+"
+        r"(?:(?:she|he|they|[A-Z][\w’'-]*)(?:[’']s|\s+(?:is|are|was|were|has|have|had))?\s+)?"
+        r"(?:(?:finished|done|finishes|finish|stops?|stopped|starts?|started|begins?|began|keeps?)\s+)?"
+        r"(?:talking|speaking|talks|speaks)\b",
+        "",
+        source,
+    )
     # Never infer a writing request from the words spoken by a character.
     camera_cut = r"(?:scene|camera|shot)\s+cuts?\s+(?:back\s+)?to\b"
     clauses = re.split(

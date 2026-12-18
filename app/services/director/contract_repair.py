@@ -15,6 +15,7 @@ from .physical_continuity import (
     MAX_PHYSICAL_TRANSITIONS,
     MAX_PHYSICAL_VALUE_CHARS,
     PHYSICAL_STATE_PREDICATES,
+    _establishment_source_supports,
     normalize_physical_state,
     physical_state_contract_instructions,
     physical_state_json_schema,
@@ -859,15 +860,48 @@ def build_compact_source_physical_repair_request(
     return system_prompt, user_prompt, schema
 
 
+_ESTABLISHABLE_PREDICATES = frozenset({"support", "contact", "grounded"})
+
+
+def _contract_event_text(
+    rows: list[Mapping[str, Any]], contract: Mapping[str, Any] | None,
+) -> dict[str, str]:
+    candidates = [contract] if isinstance(contract, Mapping) else []
+    candidates.extend(
+        row.get("_director_source_contract") for row in rows
+        if isinstance(row.get("_director_source_contract"), Mapping)
+    )
+    for candidate in candidates:
+        events = candidate.get("events")
+        if isinstance(events, list):
+            return {
+                str(event.get("event_id")): str(event.get("text") or "")
+                for event in events
+                if isinstance(event, Mapping) and isinstance(event.get("event_id"), str)
+            }
+    return {}
+
+
 def apply_compact_source_physical_patch(
     rows: list[dict],
     response: dict,
+    *,
+    source_contract: Mapping[str, Any] | None = None,
+    salvage_unknown_keys: bool = False,
 ) -> list[dict]:
     """Apply a compact proposal by deterministically replaying physical state.
 
     Only ``source_event_ids`` and ``physical_state`` are changed. Physical
     ``from_value``, opening, and closing facts are always derived from the
     canonical initial facts and ordered transitions, never trusted to the model.
+
+    By default a change to a fact key absent from the current ledger is
+    rejected. With ``salvage_unknown_keys`` (event-keyed proposals only), such
+    a change is promoted to an establishment when its exact source event
+    directly proves it, using the same proof the sequence validator applies,
+    and is otherwise dropped: the fact simply stays untracked, as the request
+    instructs. No from-state is ever invented. Callers must still run the
+    ordinary source/physical validators on the result.
     """
 
     if not isinstance(rows, list) or any(not isinstance(row, Mapping) for row in rows):
@@ -924,6 +958,8 @@ def apply_compact_source_physical_patch(
         allocated_ids[shot_index - 1].append(event_id)
 
     known_cast_ids = _known_cast_ids(rows)
+    salvage = bool(salvage_unknown_keys) and event_keyed_transitions
+    event_text_by_id = _contract_event_text(rows, source_contract) if salvage else {}
     raw_initial_facts = response.get("initial_facts")
     legacy_array_response = (
         isinstance(raw_initial_facts, list) and not event_keyed_transitions
@@ -1104,6 +1140,22 @@ def apply_compact_source_physical_patch(
                     raise ValueError(f"{location}.operation must be 'establish'")
             key = _state_key(subject_id, predicate)
             current_fact = current.get(key)
+            if salvage and current_fact is None and operation is None:
+                proof_text = event_text_by_id.get(event_id) if isinstance(event_id, str) else None
+                if (
+                    proof_text
+                    and predicate in _ESTABLISHABLE_PREDICATES
+                    and _establishment_source_supports(rows[offset], {
+                        "subject_id": subject_id,
+                        "predicate": predicate,
+                        "to_value": str(raw_transition.get("to_value") or "").strip(),
+                        "action": str(raw_transition.get("action") or "").strip(),
+                    }, proof_text)
+                ):
+                    operation = "establish"
+                else:
+                    # Unprovable change to an untracked fact: leave it absent.
+                    continue
             if operation == "establish" and current_fact is not None:
                 raise ValueError(
                     f"{location} cannot establish existing physical fact key "

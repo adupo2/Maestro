@@ -391,6 +391,8 @@ export async function planH3Sequence(params: {
   source_audio_transcript_for_enhancement?: boolean
   camera_coverage?: 'auto' | 'continuous' | 'multi_shot'
   planning_style?: 'faithful' | 'creative' | 'adaptive'
+  /** Extend: how the source clip ends, so window 1 opens on that state. */
+  continuation_context?: string
 }): Promise<H3WindowPlan> {
   const res = await fetch(`${BASE}/api/v1/llm/plan-h3-sequence`, {
     method: 'POST',

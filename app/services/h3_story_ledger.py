@@ -2170,12 +2170,20 @@ def _canonicalize_h3_dialogue_speakers(
     cast_names: list[str],
 ) -> list[dict[str, Any]]:
     canonical: list[dict[str, Any]] = []
+    sole_cast = cast_names[0] if len(cast_names) == 1 else ""
     for item in dialogue:
         repaired = dict(item)
-        repaired["speaker"] = _resolve_h3_cast_name(
+        speaker = _resolve_h3_cast_name(
             repaired.get("speaker"),
             cast_names,
         )
+        # A pronoun-led cue ("she observes her body and says ...") leaves the
+        # quote unattributed. With exactly one principal on screen, that line
+        # belongs to her; a second anonymous "Speaker" would otherwise become
+        # a phantom S2 voice with imagined listeners.
+        if sole_cast and not repaired.get("off_camera") and _normalize_key(speaker) == "speaker":
+            speaker = sole_cast
+        repaired["speaker"] = speaker
         canonical.append(repaired)
     return canonical
 
@@ -3189,6 +3197,30 @@ def _infer_quote_speaker(
     return speaker, delivery
 
 
+_SPOKEN_LANGUAGE_RE = re.compile(
+    r"\s*\b(?:in|speaking)\s+(?P<language>"
+    r"english|french|spanish|german|italian|portuguese|dutch|polish|russian|"
+    r"ukrainian|turkish|arabic|hebrew|hindi|bengali|urdu|japanese|korean|"
+    r"chinese|mandarin|cantonese|vietnamese|thai|indonesian|greek|swedish|"
+    r"norwegian|danish|finnish|czech|romanian|hungarian)\b",
+    re.IGNORECASE,
+)
+
+
+def _split_spoken_language(delivery: str) -> tuple[str, str]:
+    """Separate an explicit spoken language from a quote's delivery cue."""
+
+    text = str(delivery or "")
+    match = _SPOKEN_LANGUAGE_RE.search(text)
+    if not match:
+        return "", text
+    remainder = (text[:match.start()] + text[match.end():]).strip(" ,;:-")
+    remainder = re.sub(r"\s{2,}", " ", remainder)
+    if not remainder or remainder.casefold() in {"speaks", "speaks with delivery"}:
+        remainder = "speaks naturally"
+    return match.group("language").capitalize(), remainder
+
+
 def _is_screenplay_speaker_label(value: Any) -> bool:
     """Keep production headings out of both screenplay and quoted dialogue."""
 
@@ -3372,18 +3404,46 @@ def _explicit_speech_action_order(prompt: str) -> dict[str, dict[str, str]]:
     """Keep explicit speech/action dependencies in the camera writing contract."""
     source = normalize_h3_dialogue_tags(prompt)
     order = {}
-    for line in extract_locked_dialogue(source):
+    lines = extract_locked_dialogue(source)
+    for index, line in enumerate(lines):
         suffix = source[int(line['source_end']):]
         link = _SPEECH_ACTION_LINK_RE.match(suffix)
-        if not link:
+        if link:
+            action = sanitize_h3_prompt_text(re.split(r'[.!?\r\n]', suffix[link.end():], maxsplit=1)[0])
+            if action:
+                relation = link.group().strip(' ,;').split()[-1].casefold()
+                slot = {'before': 'after_speech', 'after': 'before_speech'}.get(relation, 'during_speech')
+                order[line['dialogue_id']] = {slot: action}
             continue
-        action = sanitize_h3_prompt_text(re.split(r'[.!?\r\n]', suffix[link.end():], maxsplit=1)[0])
-        if not action:
-            continue
-        relation = link.group().strip(' ,;').split()[-1].casefold()
-        slot = {'before': 'after_speech', 'after': 'before_speech'}.get(relation, 'during_speech')
-        order[line['dialogue_id']] = {slot: action}
+        # The following sentences may time themselves against this line:
+        # '"..." . While talking, she shows the candy. Once she's finished
+        # talking, she eats it.' Without this, the shown candy drifted into a
+        # later window and the line was performed with idle hands.
+        next_start = int(lines[index + 1]['source_offset']) if index + 1 < len(lines) else len(source)
+        requirements: dict[str, str] = {}
+        for sentence in re.split(r'(?<=[.!?])\s+|[\r\n]+', source[int(line['source_end']):next_start])[:4]:
+            sentence = sentence.strip(' .!?;')
+            if not sentence:
+                continue
+            reference = _SPOKEN_LINE_REFERENCE_RE.match(sentence)
+            if not reference:
+                break
+            action = sanitize_h3_prompt_text(sentence[reference.end():]).strip(' ,;')
+            slot = 'after_speech' if reference.group('finished') else 'during_speech'
+            if action and slot not in requirements:
+                requirements[slot] = action
+        if requirements:
+            order[line['dialogue_id']] = requirements
     return order
+
+
+_SPOKEN_LINE_REFERENCE_RE = re.compile(
+    r"^(?:(?:while|as|when)\s+(?:(?:she|he|they|[A-Z][\w’'-]*)\s+(?:is\s+|are\s+)?)?"
+    r"(?:talking|speaking|talks|speaks)"
+    r"|(?:once|after|when)\s+(?:(?:she|he|they|[A-Z][\w’'-]*)(?:[’']s|\s+(?:is|are|has|have))?\s+)?"
+    r"(?P<finished>finished|done|finishes|stops)\s+(?:talking|speaking))\s*,?\s*",
+    re.IGNORECASE,
+)
 
 
 def extract_locked_dialogue(
@@ -3520,10 +3580,16 @@ def extract_locked_dialogue(
             speech_context,
             flags=re.IGNORECASE,
         ))
+        language = str(span["language"] or "English")
+        if not span["explicit_tag"]:
+            # Untagged quotes used to be labelled English unconditionally, so
+            # "says in french" produced <d>[English] Salut ...</d>.
+            spoken_language, delivery = _split_spoken_language(delivery)
+            language = spoken_language or language
         locked.append({
             "dialogue_id": f"D{len(locked) + 1}",
             "speaker": sanitize_h3_prompt_text(speaker) or "Speaker",
-            "language": str(span["language"] or "English"),
+            "language": language,
             "delivery": delivery,
             "text": text,
             "off_camera": off_camera,
@@ -4141,6 +4207,20 @@ def _expected_dialogue_events(
             ):
                 match_index = index
                 break
+        if match_index is None and speaker_tokens:
+            # "she observes her own body and says ..." names nobody. Accept a
+            # pronoun-led speech event so the line keeps its authored place
+            # instead of floating free of the story order.
+            for index in range(cursor, len(events)):
+                text = events[index]["text"]
+                if (
+                    _SPEECH_VERB.search(text)
+                    and re.search(r"\b(?:she|he|they)\b", text, re.IGNORECASE)
+                    # A capitalized opening word ("After she ...") is not a name.
+                    and not _PROPER_NAME.search(text[:1].lower() + text[1:])
+                ):
+                    match_index = index
+                    break
         if match_index is None:
             continue
         expected[str(dialogue.get("dialogue_id") or "").upper()] = events[match_index]["event_id"]
@@ -7205,15 +7285,24 @@ def _split_dialogue_text_for_capacities(
             matches[word_index + take].start()
             if word_index + take < len(matches) else len(source)
         )
-        # Keep punctuation attached to the phrase it closes, but not the
-        # whitespace that separates it from the next fragment.
-        boundary = word_end
-        while boundary < next_word_start and not source[boundary].isspace():
-            boundary += 1
-        fragment = source[char_index:boundary].strip()
+        # Every character between the two words must survive the split.
+        # Standalone punctuation (an em dash, an ellipsis) closes the left
+        # phrase; characters glued to the next word (an opening quote or
+        # parenthesis) open the right one. Only the final whitespace run is
+        # the cut, so nothing is dropped.
+        separator = source[word_end:next_word_start]
+        last_space = max(
+            (index for index, character in enumerate(separator) if character.isspace()),
+            default=-1,
+        )
+        if word_index + take >= len(matches) or last_space < 0:
+            next_char_index = next_word_start if word_index + take < len(matches) else len(source)
+        else:
+            next_char_index = word_end + last_space + 1
+        fragment = source[char_index:next_char_index].strip()
         if fragment:
             fragments.append(fragment)
-        char_index = next_word_start
+        char_index = next_char_index
         word_index += take
 
     if word_index != len(matches):

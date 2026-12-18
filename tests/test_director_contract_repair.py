@@ -583,6 +583,72 @@ class DirectorContractRepairTests(unittest.TestCase):
         ):
             apply_compact_source_physical_patch(rows, inferred)
 
+        # Salvage never establishes from proximity: the change stays untracked.
+        salvaged = apply_compact_source_physical_patch(
+            rows, inferred, salvage_unknown_keys=True,
+        )
+        for row in salvaged:
+            self.assertNotIn(
+                ("char_0", "contact"),
+                {
+                    (fact["subject_id"], fact["predicate"])
+                    for fact in row["physical_state"]["closing"]
+                },
+            )
+            self.assertNotIn("contact", {
+                item["predicate"] for item in row["physical_state"]["transitions"]
+            })
+
+    def test_compact_salvage_establishes_only_source_proven_unknown_keys(self):
+        source_contract = {
+            "events": [
+                {"event_id": "E1", "text": "The Dragon lowers its shoulder."},
+                {"event_id": "E2", "text": "The Kitten grabs the saddle strap."},
+            ],
+        }
+        rows = _rows()
+        response = _compact_event_response()
+        response["initial_facts"]["char_0"].pop("contact")
+        response["event_transitions"]["E1"].append({
+            "subject_id": "char_0",
+            "predicate": "location",
+            "to_value": "by the shoulder",
+            "action": "steps toward the shoulder",
+        })
+        response["event_transitions"]["E2"].append({
+            "subject_id": "char_0",
+            "predicate": "contact",
+            "to_value": "saddle strap",
+            "action": "grabs the saddle strap",
+        })
+        response["initial_facts"]["char_0"].pop("location")
+        original_e1 = len(response["event_transitions"]["E1"]) - 1
+
+        with self.assertRaisesRegex(ValueError, "unknown physical fact key"):
+            apply_compact_source_physical_patch(rows, response)
+
+        patched = apply_compact_source_physical_patch(
+            rows, response,
+            source_contract=source_contract,
+            salvage_unknown_keys=True,
+        )
+        self.assertEqual(len(patched[0]["physical_state"]["transitions"]), original_e1)
+        self.assertNotIn("location", {
+            item["predicate"] for item in patched[0]["physical_state"]["transitions"]
+        })
+        established = patched[1]["physical_state"]["transitions"][-1]
+        self.assertEqual(
+            (established["predicate"], established.get("operation"), established.get("event_id")),
+            ("contact", "establish", "E2"),
+        )
+        self.assertIsNone(established["from_value"])
+        assigned = [[source_contract["events"][0]], [source_contract["events"][1]]]
+        issues = source_physical_state_issues(patched, assigned)
+        self.assertFalse(any(
+            "establishment" in issue or "contact" in issue or "location" in issue
+            for issue in issues
+        ), issues)
+
     def test_compact_establish_rejects_overwrite_and_non_event_keyed_input(self):
         response = _compact_event_response()
         response["event_transitions"]["E2"][0]["operation"] = "establish"

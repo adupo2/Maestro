@@ -65,6 +65,50 @@ class ViggleRemakeTests(unittest.TestCase):
         self.assertIn("<Picture 1> is an edited target frame at 1.250 seconds.", observed["prompt"])
         self.assertIn("The source soundtrack, unchanged.", observed["prompt"])
 
+    def test_stale_animate_frame_does_not_block_aligned_swap_trim(self):
+        from services.viggle_media import selected_range
+
+        body = {
+            "video_guide": "source.mp4",
+            "image_refs": ["identity.png"],
+            "viggle_trim_start": 1.0,
+            "viggle_trim_end": 5.0,
+            # Left behind by an earlier Viggle Animate session.
+            "_viggle_frame_seconds": 9.0,
+            "viggle_character": {"frame_seconds": 9.0, "reference_path": "old.png"},
+        }
+        observed = {}
+
+        @contextmanager
+        def prepare(settings, **_kwargs):
+            observed["range"] = selected_range(settings)
+            observed.update(settings)
+            yield {}
+
+        with patch(
+            "services.viggle_media.probe_control_video",
+            return_value={"duration_seconds": 10.0},
+        ), patch(
+            "services.viggle_media.prepare_control_media",
+            side_effect=prepare,
+        ), patch(
+            "shared.utils.audio_video.extract_audio_tracks",
+            return_value=[],
+        ):
+            with viggle_remake.prepare_remake_media(
+                body,
+                "swap",
+                resolve_media=lambda path: path,
+                aborted=lambda: False,
+                update=lambda _message: None,
+                aligned_guide=True,
+            ):
+                pass
+
+        self.assertEqual(observed["range"], (1.0, 5.0))
+        self.assertNotIn("viggle_character", observed)
+        self.assertEqual(body["_viggle_frame_seconds"], 9.0)
+
     def test_frame_timestamps_must_be_strictly_ordered(self):
         with self.assertRaisesRegex(ValueError, "strictly increasing"):
             viggle_remake.frame_times({"viggle_remake_frame_times": [2.0, 2.0]}, 2)
@@ -104,8 +148,9 @@ class ViggleRemakeTests(unittest.TestCase):
         }
         viggle_remake.normalize_request(request, aligned_guide=True)
         self.assertEqual(request["video_prompt_type"], "IVU2")
+        self.assertEqual(request["force_fps"], "24")
         self.assertEqual(request["activated_loras"], [viggle_remake.ALIGNED_GUIDE_LORA_URL])
-        self.assertEqual(request["loras_multipliers"], "1.0")
+        self.assertEqual(request["loras_multipliers"], "1.00")
         self.assertEqual(request["num_inference_steps"], 20)
         self.assertTrue(request["prompt"])
         self.assertNotIn("viggle_remake_frame_times", request)
@@ -114,6 +159,66 @@ class ViggleRemakeTests(unittest.TestCase):
                 {**request, "image_refs": ["one.png", "two.png"]},
                 aligned_guide=True,
             )
+
+    def test_aligned_turbo_stacks_pinned_8step_lora(self):
+        request = {
+            "video_guide": "source.mp4",
+            "image_refs": ["identity.png"],
+            "prompt": "",
+            "num_inference_steps": 20,
+            "bfs_swap_turbo": True,
+        }
+        viggle_remake.normalize_request(request, aligned_guide=True)
+        turbo = viggle_remake.aligned_guide_turbo_filename()
+        self.assertEqual(request["activated_loras"], [viggle_remake.ALIGNED_GUIDE_LORA_URL, turbo])
+        self.assertEqual(request["loras_multipliers"], "1.30 1.00")
+        self.assertEqual(request["num_inference_steps"], 8)
+        self.assertEqual(request["guidance_scale"], 1.0)
+        self.assertFalse(request["minimax_h3_turbo_mode"])
+        # Normalizing twice (HTTP request, then media preparation) is stable.
+        viggle_remake.normalize_request(request, aligned_guide=True)
+        self.assertEqual(len(request["activated_loras"]), 2)
+
+        from models.minimax_h3.turbo import minimax_h3_turbo_preset_for_path
+        preset = minimax_h3_turbo_preset_for_path(turbo)
+        self.assertEqual((preset["workflow"], preset["steps"], preset["runtime"]), ("ref2va", 8, "standard_lora"))
+
+        adapter = f"loras/{viggle_remake.ALIGNED_GUIDE_LORA_FILE}"
+        self.assertEqual(viggle_remake.validate_aligned_guide_lora_names([adapter, f"loras/{turbo}"]), adapter)
+        for bad in ([f"loras/{turbo}", adapter], [adapter, "loras/minimax_h3_dmad_8step_full_critic_lora_bf16.safetensors"],
+                    [adapter, f"loras/{turbo}", f"loras/{turbo}"]):
+            with self.assertRaises(ValueError):
+                viggle_remake.validate_aligned_guide_lora_names(bad)
+
+    def test_identity_strength_is_adjustable_and_bounded(self):
+        base = {"video_guide": "source.mp4", "image_refs": ["identity.png"]}
+        request = {**base, "bfs_swap_turbo": True, "bfs_swap_strength": 1.6}
+        viggle_remake.normalize_request(request, aligned_guide=True)
+        self.assertEqual(request["loras_multipliers"], "1.60 1.00")
+        request = {**base, "bfs_swap_strength": "1.2"}
+        viggle_remake.normalize_request(request, aligned_guide=True)
+        self.assertEqual(request["loras_multipliers"], "1.20")
+        for bad in (0.2, 3, "x", True, float("nan")):
+            with self.assertRaises(ValueError):
+                viggle_remake.normalize_request({**base, "bfs_swap_strength": bad}, aligned_guide=True)
+
+    def test_empty_restored_mask_is_not_a_masked_edit(self):
+        request = {"video_guide": "source.mp4", "image_refs": ["identity.png"],
+                   "video_mask": "", "bfs_swap_turbo": True}
+        viggle_remake.normalize_request(request, aligned_guide=True)
+        self.assertNotIn("video_mask", request)
+        with self.assertRaisesRegex(ValueError, "whole-shot"):
+            viggle_remake.validate_remake_inputs(
+                {"video_guide": "source.mp4", "image_refs": ["identity.png"], "video_mask": "mask.mp4"},
+                aligned_guide=True,
+            )
+
+    def test_aligned_without_turbo_keeps_single_adapter(self):
+        request = {"video_guide": "source.mp4", "image_refs": ["identity.png"], "num_inference_steps": 20}
+        viggle_remake.normalize_request(request, aligned_guide=True)
+        self.assertEqual(request["activated_loras"], [viggle_remake.ALIGNED_GUIDE_LORA_URL])
+        self.assertEqual(request["num_inference_steps"], 20)
+        self.assertFalse(request["bfs_swap_turbo"])
 
     def test_aligned_prompt_and_references_hide_source_video(self):
         import torch

@@ -50,6 +50,7 @@ def _load_helpers(tree: ast.Module, names: tuple[str, ...]) -> dict:
     module = ast.Module(body=selected, type_ignores=[])
     ast.fix_missing_locations(module)
     namespace = {
+        "json": json,
         "os": os,
         "PureWindowsPath": PureWindowsPath,
         "time": time,
@@ -406,6 +407,9 @@ class TestDownloadState(unittest.TestCase):
                 "_normalize_download_target",
                 "_reserve_download_target",
                 "_release_download_target",
+                "_download_source_key",
+                "_existing_download_source_key",
+                "_reserve_free_download_target",
                 "_validate_safetensors_payload",
                 "_zip_member_target",
                 "_copy_zip_member_to_partial",
@@ -474,6 +478,9 @@ class TestDownloadState(unittest.TestCase):
                 "_normalize_download_target",
                 "_reserve_download_target",
                 "_release_download_target",
+                "_download_source_key",
+                "_existing_download_source_key",
+                "_reserve_free_download_target",
                 "_validate_safetensors_payload",
                 "_zip_member_target",
                 "_copy_zip_member_to_partial",
@@ -585,22 +592,26 @@ class TestDownloadState(unittest.TestCase):
         self.assertIn(".part", hf_source)
         self.assertIn("_response_content_length", hf_source)
         self.assertIn("os.replace(partial_path, save_path)", hf_source)
-        hf_reserve_at = hf_source.index("_reserve_download_target")
-        hf_open_at = hf_source.index('open(partial_path, "wb")')
+        hf_endpoint_source = _source_segment(
+            self.tree, self.source, "hf_import_lora",
+        )
+        self.assertLess(
+            hf_endpoint_source.index("_reserve_free_download_target"),
+            hf_endpoint_source.index("def _do_download"),
+        )
         hf_size_check_at = hf_source.index("_require_complete_download")
         hf_replace_at = hf_source.index("os.replace(partial_path, save_path)")
         hf_release_at = hf_source.index("_release_download_target")
-        self.assertLess(hf_reserve_at, hf_open_at)
         self.assertLess(hf_size_check_at, hf_replace_at)
         self.assertGreater(hf_release_at, hf_replace_at)
 
         self.assertIn("civitai_resume_paths", civitai)
         self.assertIn("download_resumable_civitai", civitai)
-        self.assertIn("_reserve_download_target", civitai)
+        self.assertIn("_reserve_free_download_target", civitai)
         self.assertIn("_require_complete_download", civitai)
         self.assertIn("os.replace(partial_path, save_path)", civitai)
         self.assertLess(
-            civitai.index("reserved_target = _reserve_download_target"),
+            civitai.index("reserved_target = _reserve_free_download_target("),
             civitai.index("partial_path = download_resumable_civitai("),
         )
         self.assertLess(
@@ -626,7 +637,7 @@ class TestDownloadState(unittest.TestCase):
         )
         for wiring in (
             "_zip_member_target",
-            "_reserve_download_target",
+            "_reserve_free_download_target",
             "duplicate target",
             "uuid.uuid4().hex",
             "copied != member.file_size",
@@ -639,6 +650,84 @@ class TestDownloadState(unittest.TestCase):
             self.tree, self.source, "hf_import_lora",
         )
         self.assertIn('dl_id = f"hf_{uuid.uuid4().hex}"', hf_import_source)
+
+    def test_same_filename_from_another_lora_gets_a_numbered_name(self):
+        helpers = _load_helpers(
+            self.tree,
+            (
+                "_safe_join",
+                "_is_safe_path_component",
+                "_normalize_download_target",
+                "_reserve_download_target",
+                "_release_download_target",
+                "_download_source_key",
+                "_existing_download_source_key",
+                "_reserve_free_download_target",
+                "_validate_safetensors_payload",
+                "_zip_member_target",
+                "_copy_zip_member_to_partial",
+                "_extract_civitai_archive",
+            ),
+        )
+        reserve_free = helpers["_reserve_free_download_target"]
+        release = helpers["_release_download_target"]
+        source_key = helpers["_download_source_key"]
+        extract = helpers["_extract_civitai_archive"]
+        registry = helpers["_civitai_downloads"]
+        valid_payload = struct.pack("<Q", 2) + b"{}" + b"\0" * (100 * 1024)
+        old_lora = source_key({"modelId": 1, "versionId": 10})
+        new_lora = source_key({"modelId": 2, "versionId": 20})
+        self.assertEqual(
+            source_key({"source": "huggingface", "repoId": "a/b"}),
+            ("huggingface", "a/b"),
+        )
+        self.assertIsNone(source_key({"modelId": 1}))
+
+        with tempfile.TemporaryDirectory() as directory:
+            existing = os.path.join(directory, "style.safetensors")
+            with open(existing, "wb") as handle:
+                handle.write(b"old lora")
+            with open(os.path.join(directory, "style.civitai.json"), "w", encoding="utf-8") as handle:
+                json.dump({"modelId": 1, "versionId": 10}, handle)
+
+            # A different LoRA never takes over the installed file's name.
+            path, reservation = reserve_free("new", existing, new_lora)
+            self.assertEqual(path, os.path.join(directory, "style_2.safetensors"))
+            # An unidentified download is treated as different too.
+            unknown_path, unknown_reservation = reserve_free("unknown", existing, None)
+            self.assertEqual(unknown_path, os.path.join(directory, "style_3.safetensors"))
+            release("unknown", unknown_reservation)
+            # Re-downloading the same LoRA refreshes it in place.
+            same_path, same_reservation = reserve_free("again", existing, old_lora)
+            self.assertEqual(same_path, existing)
+            # ...but not while another download of that LoRA is writing it.
+            registry["again"] = {"_source_key": old_lora}
+            self.assertEqual(reserve_free("twice", existing, old_lora), (None, None))
+            release("again", same_reservation)
+            release("new", reservation)
+
+            # A ZIP member named like a different installed LoRA, plus a member
+            # already named like the numbered fallback, never share a target.
+            archive = os.path.join(directory, "bundle.zip")
+            with zipfile.ZipFile(archive, "w") as handle:
+                handle.writestr("style.safetensors", valid_payload)
+                handle.writestr("style_2.safetensors", valid_payload)
+            reserved_targets = set()
+            partial_paths = set()
+            try:
+                extracted = extract(
+                    archive, directory, "zip", reserved_targets, partial_paths,
+                    source_key=new_lora,
+                )
+            finally:
+                for target in tuple(reserved_targets):
+                    release("zip", target)
+            self.assertEqual(
+                sorted(os.path.basename(path) for path in extracted),
+                ["style_2.safetensors", "style_2_2.safetensors"],
+            )
+            with open(existing, "rb") as handle:
+                self.assertEqual(handle.read(), b"old lora")
 
 
 if __name__ == "__main__":

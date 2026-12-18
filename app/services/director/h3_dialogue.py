@@ -2914,6 +2914,37 @@ def _reference_relationships(
         if value not in task_types:
             task_types.append(value)
 
+    def unnamed_slot(reference: Mapping[str, Any]) -> str | None:
+        """Classify a reference that names no character at all."""
+        if any(
+            _trim_sentence(_field(reference, key, ""))
+            for key in ("role", "character_name", "label", "name", "library_character_id")
+        ):
+            return None
+        kind = str(_field(reference, "type", "") or "").strip().lower()
+        if kind == "image" and str(
+            _field(reference, "image_intent", "identity") or "identity"
+        ).strip().lower() == "identity":
+            return "identity_image"
+        if kind == "audio" and str(
+            _field(reference, "audio_intent", "voice") or "voice"
+        ).strip().lower() == "voice":
+            return "voice_audio"
+        return None
+
+    # With exactly one character in the shot, a single unnamed identity
+    # picture or a single unnamed voice can only belong to that character.
+    # Any other count stays unbound, so ambiguity is never guessed away.
+    unnamed_counts: dict[str, int] = {}
+    for reference in references or []:
+        slot = unnamed_slot(reference)
+        if slot:
+            unnamed_counts[slot] = unnamed_counts.get(slot, 0) + 1
+    sole_subject_slots = (
+        {slot for slot, count in unnamed_counts.items() if count == 1}
+        if len(subjects or []) == 1 else set()
+    )
+
     for reference in references or []:
         kind = str(reference.get("type") or "").strip().lower()
         role = _trim_sentence(reference.get("role", "")) or f"the supplied {kind} reference"
@@ -2931,6 +2962,8 @@ def _reference_relationships(
             )
         else:
             subject_match = mapped_subject(role)
+        if subject_match is None and unnamed_slot(reference) in sole_subject_slots:
+            subject_match = mapped_subject_index(0)
         mapped_role = (
             f"<Subject {subject_match[0]}> ({subject_match[1]})"
             if subject_match else role

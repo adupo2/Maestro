@@ -51,7 +51,9 @@ class TestLoraUrlImport(unittest.TestCase):
                  '_new_download_record', '_civitai_lora_arch', '_import_civitai_lora_by_url',
                  '_update_download_record', '_start_import_download_worker', '_fail_download_record',
                  'civitai_download', '_is_safe_civitai_url', 'civitai_model_detail',
-                 'civitai_search', 'civitai_base_models', '_civitai_adapter_targets', '_ckpt_slugify', '_register_checkpoint_finetune'}
+                 'civitai_search', 'civitai_base_models', '_civitai_adapter_targets', '_ckpt_slugify', '_register_checkpoint_finetune',
+                 '_normalize_download_target', '_release_download_target', '_download_source_key',
+                 '_existing_download_source_key', '_reserve_free_download_target'}
         constants = {'HF_BASE_TO_LOCAL_DIR', '_GENERIC_HF_LORA_FILENAMES',
                      'CIVITAI_MODEL_FILTERS', '_CIVITAI_ALLOWED_HOSTS'}
         nodes = []
@@ -106,6 +108,7 @@ class TestLoraUrlImport(unittest.TestCase):
                 'architecture': arch, 'target_id': fields.get('target_id') or arch, 'status': 'verified',
             }),
             '_civitai_downloads': {}, '_civitai_download_lock': threading.Lock(),
+            '_download_target_reservations': {},
             'CIVITAI_BASE_URL': 'https://civitai.com/api/v1',
             '_civitai_headers': lambda: {}, '_civitai_cache_get': lambda key: None,
             '_civitai_cache_put': Mock(), '_fix_civitai_images': Mock(),

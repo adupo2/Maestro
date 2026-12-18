@@ -21,6 +21,16 @@ ALIGNED_GUIDE_LORA_URL = (
     f"{ALIGNED_GUIDE_LORA_REVISION}/loras/{ALIGNED_GUIDE_LORA_FILE}"
 )
 ALIGNED_GUIDE_DEFAULT_PROMPT = "The replacement character is shown in Picture 1."
+# Optional 8-step Turbo for BFS Aligned Swap: the pinned LightX2V Ref2VA
+# distillation LoRA, stacked with the character-swap adapter.
+ALIGNED_GUIDE_TURBO_PRESET_ID = "lightx2v-ref2va-8step-v1.1-768p"
+ALIGNED_GUIDE_TURBO_STEPS = 8
+# Strength of the character-swap adapter. The Turbo distillation LoRA pulls
+# the result back toward the guide video (original hair, blended face), so
+# Turbo starts from a stronger adapter. Both are user-adjustable.
+ALIGNED_GUIDE_STRENGTH_DEFAULT = 1.0
+ALIGNED_GUIDE_TURBO_STRENGTH_DEFAULT = 1.3
+ALIGNED_GUIDE_STRENGTH_RANGE = (0.5, 2.0)
 _VERIFIED_ALIGNED_GUIDE_LORAS = set()
 _SIGMAS = {
     "swap": (1.0, 0.990476, 0.965243, 0.923077, 0.8, 0.631579),
@@ -133,7 +143,9 @@ def validate_remake_inputs(inputs, *, aligned_guide=False):
         raise ValueError("Viggle Remake needs one to four edited source frames.")
     if any(item is None or (isinstance(item, str) and not item.strip()) for item in refs):
         raise ValueError("Viggle Remake needs one to four edited source frames.")
-    if inputs.get("video_mask") is not None:
+    mask = inputs.get("video_mask")
+    # Restored settings carry an empty mask field; only a real mask is refused.
+    if mask is not None and not (isinstance(mask, str) and not mask.strip()):
         raise ValueError("This Viggle Remake recipe supports whole-shot edits.")
     return len(refs)
 
@@ -170,7 +182,11 @@ def verify_aligned_guide_lora(path):
 
 
 def validate_aligned_guide_lora_names(paths):
-    """Require exactly the pinned BFS adapter without opening the asset."""
+    """Require the pinned BFS adapter, optionally with its pinned 8-step Turbo.
+
+    Returns the BFS adapter path; the Turbo LoRA is verified by its managed
+    download checksum and by the H3 Turbo preset checks at load time.
+    """
 
     if isinstance(paths, (str, os.PathLike)):
         candidates = [paths]
@@ -179,12 +195,12 @@ def validate_aligned_guide_lora_names(paths):
             candidates = list(paths or ())
         except TypeError as error:
             raise ValueError("BFS Aligned Swap needs its pinned character-swap adapter.") from error
-    if len(candidates) != 1:
+    names = [os.path.basename(os.fspath(item).replace("\\", "/")) for item in candidates]
+    if len(names) not in (1, 2) or names[0] != ALIGNED_GUIDE_LORA_FILE:
         raise ValueError("BFS Aligned Swap requires exactly its one pinned character-swap adapter.")
-    candidate = os.fspath(candidates[0])
-    if os.path.basename(candidate.replace("\\", "/")) != ALIGNED_GUIDE_LORA_FILE:
-        raise ValueError("BFS Aligned Swap requires only its pinned character-swap adapter.")
-    return candidate
+    if len(names) == 2 and names[1].lower() != aligned_guide_turbo_filename().lower():
+        raise ValueError("BFS Aligned Swap requires only its pinned character-swap adapter and optional 8-step Turbo.")
+    return os.fspath(candidates[0])
 
 
 def validate_aligned_guide_loras(paths):
@@ -216,20 +232,67 @@ def frame_times(inputs, count):
     return times
 
 
+def aligned_guide_turbo_preset():
+    from .turbo import minimax_h3_turbo_preset
+
+    preset = minimax_h3_turbo_preset(
+        ALIGNED_GUIDE_TURBO_PRESET_ID, workflow="ref2va", full_checkpoint=False,
+    )
+    if int(preset["steps"]) != ALIGNED_GUIDE_TURBO_STEPS:
+        raise ValueError("BFS Aligned Swap Turbo preset no longer has 8 steps.")
+    return preset
+
+
+def aligned_guide_turbo_filename():
+    return str(aligned_guide_turbo_preset()["filename"])
+
+
+def aligned_guide_strength(inputs, turbo):
+    raw = inputs.get("bfs_swap_strength")
+    if raw is None or raw == "":
+        return ALIGNED_GUIDE_TURBO_STRENGTH_DEFAULT if turbo else ALIGNED_GUIDE_STRENGTH_DEFAULT
+    if isinstance(raw, bool):
+        raise ValueError("BFS Aligned Swap identity strength must be a number.")
+    try:
+        value = float(raw)
+    except (TypeError, ValueError, OverflowError):
+        raise ValueError("BFS Aligned Swap identity strength must be a number.") from None
+    low, high = ALIGNED_GUIDE_STRENGTH_RANGE
+    if not math.isfinite(value) or not low <= value <= high:
+        raise ValueError(f"BFS Aligned Swap identity strength must be between {low:g} and {high:g}.")
+    return value
+
+
 def normalize_request(inputs, *, aligned_guide=False):
     count = validate_remake_inputs(inputs, aligned_guide=aligned_guide)
+    if inputs.get("video_mask") is not None:
+        inputs.pop("video_mask")
     if not aligned_guide:
         frame_times(inputs, count)
     inputs.pop("_enhance_on_generation", None)
     if aligned_guide:
         if not str(inputs.get("prompt") or "").strip():
             inputs["prompt"] = ALIGNED_GUIDE_DEFAULT_PROMPT
+        turbo = inputs.get("bfs_swap_turbo") is True
+        inputs["bfs_swap_turbo"] = turbo
+        strength = aligned_guide_strength(inputs, turbo)
+        loras = [ALIGNED_GUIDE_LORA_URL]
+        multipliers = [f"{strength:.2f}"]
+        if turbo:
+            multipliers.append("1.00")
+            loras.append(aligned_guide_turbo_filename())
+            inputs.update({
+                "num_inference_steps": ALIGNED_GUIDE_TURBO_STEPS,
+                "guidance_scale": 1.0,
+                "audio_guidance_scale": 1.0,
+                "skip_steps_cache_type": "",
+            })
         inputs.update({
             "prompt_enhancer": "",
             "video_prompt_type": "IVU2",
             "audio_prompt_type": str(inputs.get("audio_prompt_type") or ""),
-            "activated_loras": [ALIGNED_GUIDE_LORA_URL],
-            "loras_multipliers": "1.0",
+            "activated_loras": loras,
+            "loras_multipliers": " ".join(multipliers),
             "minimax_h3_turbo_mode": False,
             "minimax_h3_turbo_preset": "",
             "sample_solver": "euler",
@@ -241,6 +304,8 @@ def normalize_request(inputs, *, aligned_guide=False):
             "image_mode": 0,
             "multi_prompts_gen_type": 2,
             "image_prompt_type": "I",
+            # H3 only samples 24 fps; resample 25/30/48/60 fps sources.
+            "force_fps": "24",
             "settings_version": 2.58,
         })
         return
@@ -326,7 +391,11 @@ def prepare_remake_media(inputs, mode, *, resolve_media, aborted, update, aligne
         raise ValueError("Every edited frame must fall inside the Remake range.")
     settings = dict(inputs)
     normalize_request(settings, aligned_guide=aligned_guide)
+    # Remake has no Animate character frame. Drop any Animate frame state left
+    # in the parameters so the shared trim check does not validate it.
+    settings.pop("viggle_character", None)
     settings.update({
+        "_viggle_frame_seconds": start,
         "video_guide": str(source),
         "_viggle_trim_start": start,
         "_viggle_trim_end": end,

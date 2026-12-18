@@ -1778,6 +1778,7 @@ def plan_h3_reference_sequence(
     lora_system_hint: str = "",
     retry_plan: dict[str, Any] | None = None,
     source_audio_transcript: dict | None = None,
+    continuation_context: str = "",
 ) -> dict[str, Any]:
     """Plan H3 Omni windows that share canonical references."""
 
@@ -1810,6 +1811,11 @@ def plan_h3_reference_sequence(
             fps=fps,
         )
     relationships, default_retention, task_types = _reference_context(references)
+    if str(continuation_context or "").strip():
+        # Extend: the first window opens on the source clip's final state.
+        relationships = "\n\n".join(
+            part for part in (relationships, str(continuation_context).strip()) if part
+        )
     relationships = canonicalize_h3_reference_names(relationships, source_intent["cast_names"])
     from services.studio_audio_context import (
         conditioning_transcript_windows, transcript_plan_context, transcript_window_contexts,

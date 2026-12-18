@@ -10,7 +10,7 @@ import { useStore } from '../../stores/useStore'
 import { isKreaIdentityEdit, normalizeKreaIdentitySettings } from '../../lib/kreaIdentityControls'
 import { getUploadUrl, fetchOutputMetadata, getFileUrl, moveOutput, uploadImage } from '../../api/client'
 import { requestOpenComfyUIWorkflow, type ComfyUIScalar } from '../../api/comfyui'
-import type { EditorAsset, OutputFile, OutputMetadata } from '../../types'
+import type { EditorAsset, GenerateParams, OutputFile, OutputMetadata } from '../../types'
 import { formatGenerationDuration } from '../../lib/format'
 import { formatDuration } from '../../lib/durationPlanning'
 import { modelDisplayName } from '../../lib/modelDisplay'
@@ -830,6 +830,53 @@ export function MediaFeedItem({ file, index, isActive, onActivate, onPlaybackSta
       // wipe the clip we just prepared.
       setSidebarMode('studio')
       setStudioVideoWorkflow('extend')
+      // An Omni clip continues with the same cast and voices: restore its
+      // model, reference manifest and canvas so the user only writes the
+      // prompt. Extend's own slate would otherwise start without references.
+      const sourceReferences = (
+        Array.isArray(params?.minimax_h3_references)
+          ? params.minimax_h3_references as NonNullable<GenerateParams['minimax_h3_references']>
+          : []
+      ).filter(reference => !(
+        reference as { _maestro_generated_continuity?: boolean }
+      )._maestro_generated_continuity)
+      if (sourceReferences.length > 0) {
+        const store = useStore.getState()
+        const sourceModel = typeof params?.model_type === 'string' ? params.model_type : ''
+        if (
+          sourceModel
+          && sourceModel !== store.params.model_type
+          && store.models.some(model => model.model_type === sourceModel)
+        ) {
+          store.selectModel(sourceModel)
+        }
+        store.setParam('minimax_h3_references', sourceReferences)
+        const detail = params?.minimax_h3_reference_detail
+        if (detail === 'match' || detail === 'max' || detail === 'ptd768') {
+          store.setParam('minimax_h3_reference_detail', detail)
+        }
+        if (typeof params?.resolution === 'string' && params.resolution) {
+          store.setParam('resolution', params.resolution)
+        }
+      }
+      // The enhancer opens the extension on the source's final state. Read
+      // it from the source's own plan: the last window's closing state, else
+      // the "final composition" sentence of its last compiled prompt.
+      const plan = params?.h3_window_plan as { windows?: { closing_state?: unknown }[] } | undefined
+      const windowPrompts = Array.isArray(params?.h3_window_prompts) ? params.h3_window_prompts as unknown[] : []
+      const finalComposition = (text: unknown) => (
+        typeof text === 'string' ? /The final composition is\s+([^\n]+)/i.exec(text)?.[1] ?? '' : ''
+      )
+      const lastClosing = plan?.windows?.length ? plan.windows[plan.windows.length - 1]?.closing_state : undefined
+      const endingState = (
+        (typeof lastClosing === 'string' ? lastClosing : '')
+        || finalComposition(windowPrompts[windowPrompts.length - 1])
+        || finalComposition(params?.prompt)
+      ).trim()
+      useStore.getState().setParam(
+        '_extend_source_state',
+        endingState ? { path: uploaded.path, text: endingState.slice(0, 1200) } : undefined,
+      )
       setContinueVideo(videoFile, uploaded.path, url, duration)
       setSidebarOpen(true)
     } catch (e) {
