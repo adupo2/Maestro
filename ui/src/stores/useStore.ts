@@ -9993,7 +9993,11 @@ export const useStore = create<AppState>((set, get) => ({
               ? 'I'
               : imageReferenceChoices[0]?.[1] || ''
       )
-    if (imageReferenceWorkflowActive && effectiveImageRefType && state.imageRefs.length > 0
+    if (isViggleRemakeModel) {
+      // Remake owns image_refs (set above from its own picker). Studio's
+      // general reference list is hidden here and may still hold an older
+      // image, which must never replace the chosen character or frames.
+    } else if (imageReferenceWorkflowActive && effectiveImageRefType && state.imageRefs.length > 0
       && !(state.studioVideoWorkflow === 'avatar' && params.image_start)) {
       const refPaths: string[] = []
       for (const file of state.imageRefs) {

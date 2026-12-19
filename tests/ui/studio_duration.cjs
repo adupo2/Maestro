@@ -649,10 +649,13 @@ const playwright = require(process.env.MAESTRO_PLAYWRIGHT ||
       const model = 'viggle_remake_swap_aligned';
       const modelDef = { model_type: model, architecture: model, family: 'minimax_h3', name: 'BFS Aligned Swap' };
       window.store.setState({ generationMode: 'avatar', editSubMode: 'recast',
-        modelOptions: { ...modelDef, fps:24, frames_minimum:90, frames_maximum:345 },
+        modelOptions: { ...modelDef, fps:24, frames_minimum:90, frames_maximum:345,
+          image_ref_choices: { choices: [['Replacement identity', 'I']], letters_filter: 'I', default: 'I' } },
         editVideoPath: '/uploads/source.mp4', editVideoUrl: '', editVideoDuration: 8,
         models: [modelDef], enabledModels: new Set([model]), startImage: null, endImage: null,
-        imageRefs: [], params: { ...s.params, model_type: model, prompt: '',
+        // A reference left in Studio's general list (hidden in Remake) must
+        // never replace the character image chosen in Replace People.
+        imageRefs: [new File(['stale'], 'old-identity.png')], params: { ...s.params, model_type: model, prompt: '',
           video_guide: '/uploads/source.mp4', image_refs: ['/uploads/one.png', '/uploads/two.png'],
           viggle_trim_start: 0, viggle_trim_end: 8, viggle_remake_frame_times: [0, 4] } });
       const missing = window.remakeInputError(window.store.getState());
