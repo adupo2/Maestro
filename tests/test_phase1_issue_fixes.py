@@ -264,7 +264,12 @@ class TestOutpaintTimingAndWindowUI(unittest.TestCase):
             duration,
         )
         self.assertIn(
-            "(mode === 'avatar' && ['outpaint', 'recast', 'restyle'].includes(editMode))",
+            "(mode === 'avatar' && !isRemake && ['outpaint', 'recast', 'restyle'].includes(editMode))",
+            output_format,
+        )
+        # Remake shares the Recast slot but keeps its H3 resolution choice.
+        self.assertIn(
+            "const isRemake = mode === 'avatar' && remakeEditSubMode(modelType) === editMode",
             output_format,
         )
         self.assertIn("!options?.hide_resolution_presets", output_format)
