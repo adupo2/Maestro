@@ -7,10 +7,9 @@ import { VideoTimelineSelector } from '../shared/VideoTimelineSelector'
 import { GalleryInput } from '../shared/GalleryInput'
 import { MediaUrlImportButton } from '../shared/MediaUrlImportButton'
 import * as api from '../../api/client'
+import { clampTrimRange, MAX_TRIM_DURATION, MIN_TRIM_DURATION, type TrimEdit } from '../../lib/remakeTrim'
 
 const MAX_FRAMES = 4
-const MAX_TRIM_DURATION = 345 / 24
-const MIN_TRIM_DURATION = 3.75
 const DEFAULT_TRIM_START = 0
 const DEFAULT_TRIM_END = MAX_TRIM_DURATION
 // Mirrors BFS_WINDOW_CHOICES in app/models/minimax_h3/viggle_remake.py.
@@ -33,22 +32,6 @@ function sourceUrl(path: string): string {
 
 function defaultTrim(duration: number): { start: number; end: number } {
   return { start: DEFAULT_TRIM_START, end: Math.min(DEFAULT_TRIM_END, Math.max(0, duration)) }
-}
-
-// The H3 limit is on the selected span, not on where it sits in the source:
-// any 3.75–14.375 s window of a longer video is valid. The edge that moved
-// keeps its position, and the other edge follows when the span limit is hit.
-function clampTrimRange(start: number, end: number, duration: number, moved: 'start' | 'end'): { start: number; end: number } {
-  const videoEnd = duration > 0 ? duration : Number.POSITIVE_INFINITY
-  const minSpan = Math.min(MIN_TRIM_DURATION, duration > 0 ? duration : MIN_TRIM_DURATION)
-  if (moved === 'start') {
-    const safeStart = Math.max(0, Math.min(start, videoEnd - minSpan))
-    const safeEnd = Math.max(safeStart + minSpan, Math.min(end, videoEnd, safeStart + MAX_TRIM_DURATION))
-    return { start: safeStart, end: safeEnd }
-  }
-  const safeEnd = Math.min(videoEnd, Math.max(end, minSpan))
-  const safeStart = Math.min(safeEnd - minSpan, Math.max(start, 0, safeEnd - MAX_TRIM_DURATION))
-  return { start: safeStart, end: safeEnd }
 }
 
 function nextFrameTime(times: number[], start: number, end: number): number {
@@ -182,7 +165,7 @@ export function ViggleRemakeControls({ aligned = false }: { aligned?: boolean })
     }
   }, [frameLimit, frames, trimStart, trimEnd, writeFrames])
 
-  const handleTrimChange = useCallback((start: number, end: number, moved: 'start' | 'end') => {
+  const handleTrimChange = useCallback((start: number, end: number, moved: TrimEdit) => {
     if (!Number.isFinite(start) || !Number.isFinite(end)) return
     const { start: safeStart, end: safeEnd } = clampTrimRange(start, end, duration, moved)
     setParam('viggle_trim_start', safeStart)
@@ -311,6 +294,7 @@ export function ViggleRemakeControls({ aligned = false }: { aligned?: boolean })
                 playheadTime={selectedFrameTime}
                 onStartChange={start => handleTrimChange(start, trimEnd, 'start')}
                 onEndChange={end => handleTrimChange(trimStart, end, 'end')}
+                onRangeChange={(start, end) => handleTrimChange(start, end, 'move')}
                 onPlayheadChange={setSelectedFrameTime}
                 onMetadata={metadataDuration => {
                   if (!Number.isFinite(metadataDuration) || metadataDuration <= 0) return
@@ -323,7 +307,7 @@ export function ViggleRemakeControls({ aligned = false }: { aligned?: boolean })
                     Number.isFinite(savedStart) ? savedStart : fallback.start,
                     Number.isFinite(savedEnd) ? savedEnd : fallback.end,
                     metadataDuration,
-                    'start',
+                    'restore',
                   )
                   setParam('viggle_trim_start', start)
                   setParam('viggle_trim_end', end)

@@ -12,8 +12,15 @@ interface Props {
   playheadTime?: number
   onPlayheadChange?: (t: number) => void
   onMetadata?: (duration: number) => void
+  /** When set, the selection can be dragged by its middle; the span is kept. */
+  onRangeChange?: (start: number, end: number) => void
   disabled?: boolean
 }
+
+type Drag = 'start' | 'end' | 'frame' | 'move'
+// Pointer travel (px) before a press inside the selection becomes a move;
+// a plain click there still places the playhead.
+const MOVE_THRESHOLD = 4
 
 /**
  * Visual timeline selector with thumbnail filmstrip and draggable handles.
@@ -22,16 +29,22 @@ interface Props {
 export function VideoTimelineSelector({
   videoUrl, duration, startTime, endTime,
   onStartChange, onEndChange, height = 56,
-  playheadTime, onPlayheadChange, onMetadata, disabled = false,
+  playheadTime, onPlayheadChange, onMetadata, onRangeChange, disabled = false,
 }: Props) {
   const videoRef = useRef<HTMLVideoElement>(null)
   const trackRef = useRef<HTMLDivElement>(null)
   const filmstrip = useVideoFilmstrip(videoUrl, 0, duration)
   const thumbnails = filmstrip?.complete ? filmstrip.frames : []
-  const [dragging, setDragging] = useState<'start' | 'end' | 'frame' | null>(null)
-  const [previewTime, setPreviewTime] = useState<number | null>(null)
+  const [dragging, setDragging] = useState<Drag | null>(null)
+  const [rangeMoving, setRangeMoving] = useState(false)
+  const moveRef = useRef<{ originX: number, offset: number, span: number } | null>(null)
 
-  // Scrub video preview to handle position
+  // While an edge or the whole range is dragged, preview the frame it lands on
+  // (the parent's clamped value): the first frame for start/move, the last
+  // kept frame for end.
+  const previewTime = dragging === 'start' || (dragging === 'move' && rangeMoving) ? startTime
+    : dragging === 'end' ? Math.max(startTime, endTime - 1 / 24) : null
+
   useEffect(() => {
     const v = videoRef.current
     if (v && previewTime !== null && isFinite(previewTime)) {
@@ -41,9 +54,11 @@ export function VideoTimelineSelector({
 
   useEffect(() => {
     const video = videoRef.current
+    // Edge and range drags own the preview until they end.
+    if (dragging && dragging !== 'frame') return
     if (video && video.paused && playheadTime != null && Number.isFinite(playheadTime)
       && Math.abs(video.currentTime - playheadTime) > 0.001) video.currentTime = playheadTime
-  }, [playheadTime, videoUrl])
+  }, [playheadTime, videoUrl, dragging])
 
   const getTimeFromX = useCallback((clientX: number) => {
     const track = trackRef.current
@@ -55,23 +70,22 @@ export function VideoTimelineSelector({
     return Math.round(pct * duration * precision) / precision
   }, [duration, onPlayheadChange])
 
-  const handlePointerDown = useCallback((handle: 'start' | 'end' | 'frame', e: React.PointerEvent) => {
+  const handlePointerDown = useCallback((handle: Drag, e: React.PointerEvent) => {
     if (disabled || duration <= 0) return
     e.preventDefault()
     e.stopPropagation()
     videoRef.current?.pause()
     setDragging(handle)
     const t = getTimeFromX(e.clientX)
-    if (handle === 'frame') {
+    if (handle === 'move') {
+      moveRef.current = { originX: e.clientX, offset: t - startTime, span: endTime - startTime }
+      setRangeMoving(false)
+    } else if (handle === 'frame') {
       onPlayheadChange?.(Math.max(startTime, Math.min(t, endTime - 1 / 24)))
     } else if (handle === 'start') {
-      const clamped = Math.max(0, Math.min(t, endTime - 0.1))
-      onStartChange(clamped)
-      if (!onPlayheadChange) setPreviewTime(clamped)
+      onStartChange(Math.max(0, Math.min(t, endTime - 0.1)))
     } else {
-      const clamped = Math.min(duration, Math.max(t, startTime + 0.1))
-      onEndChange(clamped)
-      if (!onPlayheadChange) setPreviewTime(clamped)
+      onEndChange(Math.min(duration, Math.max(t, startTime + 0.1)))
     }
   }, [getTimeFromX, startTime, endTime, onStartChange, onEndChange, onPlayheadChange, disabled, duration])
 
@@ -79,21 +93,34 @@ export function VideoTimelineSelector({
     if (!dragging) return
     const handleMove = (e: PointerEvent) => {
       const t = getTimeFromX(e.clientX)
-      if (dragging === 'frame') {
+      if (dragging === 'move') {
+        const move = moveRef.current
+        if (!move) return
+        if (!rangeMoving) {
+          if (Math.abs(e.clientX - move.originX) < MOVE_THRESHOLD) return
+          setRangeMoving(true)
+        }
+        const start = Math.max(0, Math.min(t - move.offset, duration - move.span))
+        onRangeChange?.(start, start + move.span)
+      } else if (dragging === 'frame') {
         onPlayheadChange?.(Math.max(startTime, Math.min(t, endTime - 1 / 24)))
       } else if (dragging === 'start') {
-        const clamped = Math.max(0, Math.min(t, endTime - 0.1))
-        onStartChange(clamped)
-        if (!onPlayheadChange) setPreviewTime(clamped)
+        onStartChange(Math.max(0, Math.min(t, endTime - 0.1)))
       } else {
-        const clamped = Math.min(duration, Math.max(t, startTime + 0.1))
-        onEndChange(clamped)
-        if (!onPlayheadChange) setPreviewTime(clamped)
+        onEndChange(Math.min(duration, Math.max(t, startTime + 0.1)))
       }
     }
-    const handleUp = () => {
+    const handleUp = (e: PointerEvent) => {
+      const move = moveRef.current
+      moveRef.current = null
+      if (dragging === 'move' && move && !rangeMoving && onPlayheadChange) {
+        // A click inside the selection still places the edit playhead.
+        const t = getTimeFromX(e.clientX)
+        onPlayheadChange(Math.max(startTime, Math.min(t, endTime - 1 / 24)))
+      }
+      // Ending the drag lets the playhead effect return the preview to it.
       setDragging(null)
-      setPreviewTime(null)
+      setRangeMoving(false)
     }
     window.addEventListener('pointermove', handleMove)
     window.addEventListener('pointerup', handleUp)
@@ -103,7 +130,7 @@ export function VideoTimelineSelector({
       window.removeEventListener('pointerup', handleUp)
       window.removeEventListener('pointercancel', handleUp)
     }
-  }, [dragging, duration, startTime, endTime, getTimeFromX, onStartChange, onEndChange, onPlayheadChange])
+  }, [dragging, rangeMoving, duration, startTime, endTime, getTimeFromX, onStartChange, onEndChange, onPlayheadChange, onRangeChange])
 
   const startPct = duration > 0 ? (startTime / duration) * 100 : 0
   const endPct = duration > 0 ? (endTime / duration) * 100 : 100
@@ -161,9 +188,14 @@ export function VideoTimelineSelector({
         <div className="absolute inset-y-0 right-0 bg-black/60 rounded-r-md pointer-events-none"
           style={{ width: `${100 - endPct}%` }} />
 
-        {/* Selection border */}
-        <div className="absolute inset-y-0 border-2 border-accent-blue rounded-sm pointer-events-none"
-          style={{ left: `${startPct}%`, width: `${endPct - startPct}%` }} />
+        {/* Selection border; grab its middle to move the whole range */}
+        <div className={`absolute inset-y-0 border-2 border-accent-blue rounded-sm ${
+          onRangeChange && !disabled
+            ? `pointer-events-auto ${dragging === 'move' ? 'cursor-grabbing bg-accent-blue/15' : 'cursor-grab hover:bg-accent-blue/10'}`
+            : 'pointer-events-none'}`}
+          style={{ left: `${startPct}%`, width: `${endPct - startPct}%` }}
+          aria-label={onRangeChange ? 'Move selection' : undefined}
+          onPointerDown={onRangeChange ? e => handlePointerDown('move', e) : undefined} />
 
         {/* Start handle */}
         <div
