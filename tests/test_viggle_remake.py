@@ -156,6 +156,31 @@ class ViggleRemakeTests(unittest.TestCase):
         frame_based = viggle_remake._remake_prompt("Swap the actor", "swap", [1.0])
         self.assertNotIn("Accessories and jewelry", frame_based)
 
+    def test_bfs_boundary_anchor_reaches_the_runtime(self):
+        base = {"fps": 24, "sliding_window_defaults": {}}
+        definition = viggle_remake.model_definition(base, "swap_aligned")
+        # WGP forwards request custom settings only when allowlisted.
+        self.assertIn("bfs_boundary_anchor", definition["runtime_custom_settings"])
+        self.assertEqual(viggle_remake.model_definition(base, "swap")["runtime_custom_settings"], [])
+
+        def normalized(**extra):
+            request = {"video_guide": "source.mp4", "image_refs": ["identity.png"], **extra}
+            viggle_remake.normalize_request(request, aligned_guide=True)
+            return request
+
+        default = normalized()
+        self.assertIs(default["bfs_boundary_anchor"], True)
+        self.assertEqual(default["custom_settings"], {"bfs_boundary_anchor": True})
+        off = normalized(bfs_boundary_anchor=False, custom_settings={"other": 1})
+        self.assertIs(off["bfs_boundary_anchor"], False)
+        self.assertEqual(off["custom_settings"], {"other": 1, "bfs_boundary_anchor": False})
+
+        # The runtime pins the previous pass's boundary frame for BFS unless
+        # the request turns it off.
+        main = (Path(viggle_remake.__file__).with_name("minimax_h3_main.py")).read_text(encoding="utf-8")
+        self.assertIn('(custom_settings or {}).get("bfs_boundary_anchor", True) is not False', main)
+        self.assertIn("if aligned_guide and not bfs_boundary_anchor", main)
+
     def test_only_bfs_declares_video_continuation(self):
         base = {"fps": 24, "sliding_window_defaults": {}}
         self.assertTrue(viggle_remake.model_definition(base, "swap_aligned")["video_continuation"])

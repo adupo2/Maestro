@@ -170,6 +170,8 @@ export interface GenerateParams {
   bfs_swap_strength?: number
   /** BFS pass length in frames; unset = one pass for the whole shot. */
   bfs_window_frames?: number
+  /** BFS: pin each continuation pass to the previous pass's last frame (default on). */
+  bfs_boundary_anchor?: boolean
   frames_positions?: string
   injection_strength?: number
   settings_version?: number

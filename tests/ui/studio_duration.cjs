@@ -681,6 +681,7 @@ const playwright = require(process.env.MAESTRO_PLAYWRIGHT ||
     assert.equal(submitted.model_type, 'viggle_remake_swap_aligned');
     assert.equal(submitted.video_prompt_type, 'IVU2');
     assert.equal(submitted.audio_prompt_type, 'K');
+    assert.equal(submitted.bfs_boundary_anchor, true, 'BFS pins each pass to the previous frame by default');
     assert.deepEqual(submitted.image_refs, ['/uploads/one.png']);
     assert.equal(submitted.viggle_remake_frame_times, undefined);
     assert.equal(await page.getByText('Replacement character', {exact: true}).count(), 1);

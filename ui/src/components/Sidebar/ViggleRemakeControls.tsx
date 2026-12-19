@@ -502,6 +502,17 @@ export function ViggleRemakeControls({ aligned = false }: { aligned?: boolean })
                 ? `This shot runs as ${passes} overlapping passes. Shorter passes are much faster on long shots; each continues from the end of the last, but faces or lighting can shift slightly at the joins.`
                 : 'The whole shot is generated in one pass: best continuity, but the cost grows quickly with length.'}
             </p>
+            <label className="flex cursor-pointer items-start gap-2 pt-1">
+              <input type="checkbox" className="mt-0.5" checked={params.bfs_boundary_anchor !== false}
+                aria-label="Pin each pass to the previous frame"
+                onChange={event => setParam('bfs_boundary_anchor', event.currentTarget.checked ? undefined : false)} />
+              <span className="min-w-0">
+                <span className="block text-[11px] text-text-primary">Pin each pass to the previous frame</span>
+                <span className="mt-0.5 block text-[10px] leading-snug text-text-muted">
+                  Each new pass starts from the exact last frame of the one before, removing the small position and lighting jump at the joins. Turn off if the joins look worse.
+                </span>
+              </span>
+            </label>
           </div>
         )
       })()}

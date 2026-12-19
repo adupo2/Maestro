@@ -3612,12 +3612,17 @@ class MiniMaxH3Model:
                 }
             )
 
-        # BFS Aligned Swap anchors its first target frame with the aligned
-        # source guide; continuity comes from the clean history frames, so a
-        # second "first" picture anchor would condition the same position twice.
+        # A continuation pass regenerates the previous pass's last frame and
+        # WGP drops it; without an exact anchor there, the frames after the
+        # join continue from a slightly different copy (a visible jump).
+        # BFS pins it as well (alongside its aligned source guide) unless the
+        # request turns bfs_boundary_anchor off, like Viggle Animate's passes.
+        bfs_boundary_anchor = (custom_settings or {}).get("bfs_boundary_anchor", True) is not False
         if self.omni_reference:
             continuation_picture = (
-                None if aligned_guide else _tensor_to_pil(boundary_video)
+                None
+                if aligned_guide and not bfs_boundary_anchor
+                else _tensor_to_pil(boundary_video)
             )
             if continuation_picture is not None:
                 continuation_picture = prepare_keyframe_image(
