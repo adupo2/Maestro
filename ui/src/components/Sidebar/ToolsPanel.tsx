@@ -17,6 +17,7 @@ import {
   kandinskyVideoSrOptions,
   normalizeKandinskyCreativity,
 } from '../../lib/kandinskySr'
+import { MediaLibraryButton } from '../shared/MediaLibraryButton'
 
 // Upscale methods — same set as Post Processing's Spatial Upsampling, minus the
 // VAE options (those are tied to the generation pipeline, not a standalone clip).
@@ -199,6 +200,7 @@ export function ToolsPanel({
           <label className="text-[11px] text-text-muted uppercase tracking-wider">
             Source {mediaKind === 'image' ? 'Image' : 'Clip'}
           </label>
+          {mediaKind === 'image' && <MediaLibraryButton label="source image" kinds={['image']} disabled={uploading} onFile={handleSourceUpload} />}
           {mediaKind === 'video' && <MediaUrlImportButton label="source clip" kind="video" disabled={uploading} onAsset={handleSourceUpload} />}
         </div>
         {sourcePath ? (

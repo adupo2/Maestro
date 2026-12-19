@@ -8,6 +8,7 @@ import { GalleryInput } from '../shared/GalleryInput'
 import { MediaUrlImportButton } from '../shared/MediaUrlImportButton'
 import * as api from '../../api/client'
 import { clampTrimRange, MAX_TRIM_DURATION, MIN_TRIM_DURATION, remakeMaxSpan, type TrimEdit } from '../../lib/remakeTrim'
+import { MediaLibraryButton } from '../shared/MediaLibraryButton'
 
 const MAX_FRAMES = 4
 const DEFAULT_TRIM_START = 0
@@ -426,10 +427,13 @@ export function ViggleRemakeControls({ aligned = false }: { aligned?: boolean })
           </div>
         )}
         {frames.length < frameLimit && (
-          <button type="button" disabled={uploadingFrame} onClick={() => frameFileRef.current?.click()}
-            className="flex min-h-9 w-full items-center justify-center gap-1.5 rounded-lg border border-dashed border-border text-[10px] text-text-secondary hover:border-accent-blue/60 hover:text-text-primary disabled:opacity-50">
-            <ImagePlus size={13} /> {uploadingFrame ? 'Uploading image…' : aligned ? 'Upload character image' : 'Add uploaded frame'}
-          </button>
+          <div className="flex items-center gap-1.5">
+            <button type="button" disabled={uploadingFrame} onClick={() => frameFileRef.current?.click()}
+              className="flex min-h-9 min-w-0 flex-1 items-center justify-center gap-1.5 rounded-lg border border-dashed border-border text-[10px] text-text-secondary hover:border-accent-blue/60 hover:text-text-primary disabled:opacity-50">
+              <ImagePlus size={13} /> {uploadingFrame ? 'Uploading image…' : aligned ? 'Upload character image' : 'Add uploaded frame'}
+            </button>
+            <MediaLibraryButton label={aligned ? 'character image' : 'reference frame'} kinds={['image']} disabled={uploadingFrame} onFile={handleFrameUpload} />
+          </div>
         )}
         {frameEditError && <p role="alert" className="text-[10px] text-red-400">{frameEditError}</p>}
         <input ref={frameFileRef} type="file" accept="image/*" className="hidden"

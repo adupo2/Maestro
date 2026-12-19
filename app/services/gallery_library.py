@@ -13,6 +13,9 @@ from .search_index import SearchIndex
 VIDEO_EXTENSIONS = {".mp4", ".mkv", ".webm", ".gif"}
 AUDIO_EXTENSIONS = {".wav", ".mp3", ".flac", ".ogg", ".m4a"}
 MEDIA_EXTENSIONS = VIDEO_EXTENSIONS | AUDIO_EXTENSIONS | {".png", ".jpg", ".jpeg", ".webp"}
+# Formats people upload but Maestro never generates.
+UPLOAD_VIDEO_EXTENSIONS = {".mov", ".m4v", ".avi"}
+UPLOAD_EXTENSIONS = MEDIA_EXTENSIONS | UPLOAD_VIDEO_EXTENSIONS | {".bmp"}
 _SEED_GROUP = re.compile(r"^\d{4}-\d{2}-\d{2}-\d{2}h\d{2}m\d{2}s_(seed\d+_.+)\.(mp4|webm|mkv)$", re.I)
 
 
@@ -115,7 +118,11 @@ class GalleryLibrary:
         if isinstance(clip_index, bool) or not isinstance(clip_index, int) or clip_index < 0:
             clip_index = None
         artifact_kind = meta.get("director_artifact_kind")
+        original = meta.get("original_filename")
+        if not isinstance(original, str):
+            original = ""
         compact = {
+            "original_filename": original,
             "mode": meta.get("generation_mode"),
             "edit_sub_mode": params.get("edit_sub_mode"),
             "multi_clip_info": mci,
@@ -137,7 +144,7 @@ class GalleryLibrary:
             ),
             "metadata_ready": stamp is not None,
             "metadata_updated_at": stamp[0] / 1e9 if stamp else None,
-            "tokens": SearchIndex.searchable_tokens(os.path.basename(path), meta),
+            "tokens": SearchIndex.searchable_tokens(f"{os.path.basename(path)} {original}", meta),
         }
         self._cache[path] = (stamp, compact)
         return compact
@@ -178,6 +185,7 @@ class GalleryLibrary:
             roots = {os.path.realpath(directory) for _, directory in folders}
             for workspace, directory in folders:
                 directory = os.path.realpath(directory)
+                extensions = UPLOAD_EXTENSIONS if workspace == "__uploads__" else MEDIA_EXTENSIONS
                 folder_items = []
                 groups = {}
                 favs = favorites(workspace) if favorites and workspace != "__uploads__" else set()
@@ -185,7 +193,7 @@ class GalleryLibrary:
                     with os.scandir(directory) as entries:
                         for entry in entries:
                             ext = os.path.splitext(entry.name)[1].lower()
-                            if entry.name.startswith(".") or ext not in MEDIA_EXTENSIONS:
+                            if entry.name.startswith(".") or ext not in extensions:
                                 continue
                             try:
                                 if not entry.is_file(follow_symlinks=False):
@@ -225,8 +233,10 @@ class GalleryLibrary:
                         highest, total = groups[str(mci["group_id"])]
                         if highest >= total - 1 or int(mci.get("index", 0)) < highest:
                             continue
-                    kind = "video" if ext in VIDEO_EXTENSIONS else "audio" if ext in AUDIO_EXTENSIONS else "image"
+                    kind = "video" if ext in VIDEO_EXTENSIONS | UPLOAD_VIDEO_EXTENSIONS else "audio" if ext in AUDIO_EXTENSIONS else "image"
                     item = {key: meta[key] for key in ("mode", "edit_sub_mode", "metadata_ready", "metadata_updated_at")}
+                    if meta["original_filename"]:
+                        item["original_filename"] = meta["original_filename"]
                     if meta["director_pipeline_id"]:
                         item["director_pipeline_id"] = meta["director_pipeline_id"]
                     if meta["director_clip_index"] is not None:
@@ -285,7 +295,7 @@ class GalleryLibrary:
                         continue
                     if media_filter == "avatars" and not (item["edit_sub_mode"] or item["mode"] == "avatar"):
                         continue
-                    if search.strip() and not (query_tokens and query_tokens <= meta["tokens"]) and search.casefold() not in item["name"].casefold():
+                    if search.strip() and not (query_tokens and query_tokens <= meta["tokens"]) and search.casefold() not in f'{item["name"]} {item.get("original_filename", "")}'.casefold():
                         continue
                     results.append(item)
             # Keep other folder caches warm; remove stale files in scanned roots.

@@ -7,6 +7,7 @@ import {
 import { useStore } from '../../stores/useStore'
 import { useIsMobileSidecar } from '../../lib/useIsMobile'
 import { GalleryInput } from '../shared/GalleryInput'
+import { MediaLibraryButton } from '../shared/MediaLibraryButton'
 
 const acceptedImages = 'image/png,image/jpeg,image/webp,image/bmp'
 const inputButton = 'inline-flex min-h-8 items-center gap-1.5 rounded-lg border border-border bg-bg-tertiary px-2.5 py-1 text-xs text-text-secondary hover:border-border-light hover:text-text-primary disabled:opacity-45'
@@ -93,6 +94,7 @@ export function StudioImageEditInputs() {
             event.currentTarget.value = ''
             if (file) void receive(file, 'source')
           }} />
+        <MediaLibraryButton label="source image" kinds={['image']} disabled={!!uploading} onFile={file => receive(file, 'source')} />
         <GalleryInput kind="image" label="Image Edit source" onFile={file => receive(file, 'source')}
           getImages={() => source ? [{ url: source.url, name: source.label }] : []} />
       </div>
@@ -100,11 +102,14 @@ export function StudioImageEditInputs() {
         <>
           <div className="flex items-center justify-between gap-2">
             <span className="text-xs text-text-secondary">Supporting images</span>
-            <button type="button" disabled={!!uploading || !hasRoom} className={inputButton}
-              onClick={() => referenceInput.current?.click()}>
-              {uploading === 'reference' ? <Loader2 size={13} className="animate-spin" /> : <ImagePlus size={13} />}
-              Add reference
-            </button>
+            <div className="flex items-center gap-1.5">
+              <button type="button" disabled={!!uploading || !hasRoom} className={inputButton}
+                onClick={() => referenceInput.current?.click()}>
+                {uploading === 'reference' ? <Loader2 size={13} className="animate-spin" /> : <ImagePlus size={13} />}
+                Add reference
+              </button>
+              <MediaLibraryButton label="supporting image" kinds={['image']} disabled={!!uploading || !hasRoom} onFile={file => receive(file, 'reference')} />
+            </div>
             <input ref={referenceInput} aria-label="Upload supporting image" type="file" accept={acceptedImages} hidden
               onChange={event => {
                 const file = event.currentTarget.files?.item(0)

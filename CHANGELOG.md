@@ -3,6 +3,11 @@
 All notable changes to Maestro are documented here. The upstream WanGP
 pipeline's own history lives in [app/docs/CHANGELOG.md](app/docs/CHANGELOG.md).
 
+## [Unreleased]
+
+- Pick previously uploaded or generated images, videos and audio from a library
+  beside media inputs, without uploading the file again.
+
 ## [4.6.0] — 2026-12-14
 
 [Full v4.6.0 release notes](docs/RELEASE_NOTES_V4.6.0.md)

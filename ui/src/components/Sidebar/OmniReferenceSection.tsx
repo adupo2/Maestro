@@ -12,6 +12,7 @@ import { CharacterToolbarItem, SidebarDialog } from './SidebarPanels'
 import { MediaAddTile, MediaInputCard } from './MediaInputCard'
 import { GalleryInput } from '../shared/GalleryInput'
 import type { MiniMaxH3AudioIntent, MiniMaxH3Reference, MiniMaxH3ReferenceType, MiniMaxH3VideoAudioRole, ModelOptions, SavedOmniCharacter } from '../../types'
+import { MediaLibraryButton } from '../shared/MediaLibraryButton'
 
 const IMAGE_RE = /\.(png|jpe?g|webp|bmp|tiff?)$/i
 const VIDEO_RE = /\.(mp4|mov|mkv|webm|avi|m4v)$/i
@@ -728,6 +729,8 @@ export function OmniReferenceSection({
           <input type="file" disabled={disabled || uploading} aria-label={`Replace ${labels[index]}`} className="sr-only"
             onChange={event => { void replaceReference(reference, event.target.files?.[0]); event.currentTarget.value = '' }} />
         </label>
+        {reference.type === 'image' && <MediaLibraryButton label={labels[index] + ' replacement'} kinds={['image']}
+          disabled={disabled || uploading} onFile={file => replaceReference(reference, file)} />}
         {reference.type !== 'image' && <MediaUrlImportButton kind={reference.type}
           label={labels[index] + ' replacement'} disabled={disabled || uploading}
           onAsset={asset => replaceReference(reference, asset)}
@@ -850,7 +853,9 @@ export function OmniReferenceSection({
                       }}
                     />
                   </label>
-                  <MediaUrlImportButton kind="video" label="character reference video"
+                  <MediaLibraryButton label="character visual" kinds={['image', 'video']} disabled={disabled || savingCharacter}
+                    onFile={file => { setCharacterVisual(file); if (mediaType(file) !== 'video') setUseVideoVoice(false) }} />
+                  <MediaUrlImportButton library={false} kind="video" label="character reference video"
                     disabled={disabled || savingCharacter} onFile={setCharacterVisual} onCharacter={addCharacter} />
                 </div>
                 <div className="flex items-center gap-1.5">
@@ -948,9 +953,14 @@ export function OmniReferenceSection({
             {/* No mixed-media accept filter: iOS greys out valid audio files.
                 addFiles validates type and both per-type and total budgets. */}
             {canAddMore && rowIndex === referenceRows.length - 1 && <MediaAddTile disabled={disabled} busy={uploading} hint="Image, video or audio" onFiles={files => void addFiles(files)}
-              urlImport={(canImportAudio || canImportVideo) && <MediaUrlImportButton label="reference"
+              actions={<span className="inline-flex gap-1">
+                <MediaLibraryButton label="reference" disabled={disabled || uploading}
+                  kinds={(['image', 'video', 'audio'] as const).filter(kind => budget[kind] < limits[kind])}
+                  onFile={file => addFiles([file])} onAsset={asset => addFiles([asset])} />
+                {(canImportAudio || canImportVideo) && <MediaUrlImportButton library={false} label="reference"
                 kind={canImportAudio && canImportVideo ? 'any' : canImportAudio ? 'audio' : 'video'}
-                disabled={disabled || uploading} onAsset={asset => addFiles([asset])} onCharacter={addCharacter} />} />}
+                disabled={disabled || uploading} onAsset={asset => addFiles([asset])} onCharacter={addCharacter} />}
+              </span>} />}
             {editedItem && <div id={editorId} role="group" aria-label={`${itemTitle(editedItem)} reference settings`}
               onKeyDown={event => { if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); closeEditor() } }}
               className="relative col-span-3 min-w-0 rounded-xl border border-accent-blue/40 bg-bg-tertiary p-2.5">

@@ -9,6 +9,7 @@ import { loadMediaInput } from '../../lib/mediaInput'
 import { OutpaintCanvas } from './OutpaintCanvas'
 import * as api from '../../api/client'
 import { OutpaintBatchPanel } from './OutpaintBatchPanel'
+import { MediaLibraryButton } from '../shared/MediaLibraryButton'
 
 /**
  * Outpaint mode controls.
@@ -152,8 +153,9 @@ export function OutpaintControls() {
       <GalleryInput kind="video" label="Outpaint source" onFile={handleUpload} />
       <GalleryInput kind="image" label="Outpaint source image" onFile={handleUpload}
         getImages={() => editVideoFile?.type.startsWith('image/') ? [editVideoFile] : []} />
-      <div className="flex justify-end">
-        <MediaUrlImportButton label="Outpaint source video" kind="video" onAsset={handleUpload} />
+      <div className="flex justify-end gap-1">
+        <MediaLibraryButton label="Outpaint source" kinds={isH3 ? ['video'] : ['video', 'image']} onFile={handleUpload} onAsset={handleUpload} />
+        <MediaUrlImportButton library={false} label="Outpaint source video" kind="video" onAsset={handleUpload} />
       </div>
       {/* Upload zone — shown only when no clip loaded. Same dashed-border
           + drop-target treatment as the other Edit-mode flows. */}

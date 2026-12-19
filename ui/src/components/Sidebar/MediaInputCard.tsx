@@ -41,9 +41,9 @@ export function MediaInputCard({ title, subtitle, preview, mediaUrl, kind = 'ima
   </div>
 }
 
-export function MediaAddTile({ label = 'Add reference', hint, disabled, busy, accept, multiple = true, onFiles, urlImport }: {
+export function MediaAddTile({ label = 'Add reference', hint, disabled, busy, accept, multiple = true, onFiles, actions }: {
   label?: string; hint?: string; disabled?: boolean; busy?: boolean; accept?: string; multiple?: boolean; onFiles: (files: File[]) => void
-  urlImport?: ReactNode
+  actions?: ReactNode
 }) {
   const input = useRef<HTMLInputElement>(null)
   const [dragging, setDragging] = useState(false)
@@ -51,11 +51,11 @@ export function MediaAddTile({ label = 'Add reference', hint, disabled, busy, ac
     onDragOver={event => { event.preventDefault(); if (!disabled) setDragging(true) }} onDragLeave={() => setDragging(false)}
     onDrop={event => { event.preventDefault(); setDragging(false); if (!disabled && !busy) onFiles(Array.from(event.dataTransfer.files)) }}>
     <button type="button" disabled={disabled || busy} onClick={() => input.current?.click()} aria-label={label}
-      className="flex min-h-[100px] h-full w-full flex-col items-center justify-center gap-1 rounded-xl px-2 py-2 text-center text-text-secondary hover:text-text-primary hover:bg-bg-hover disabled:opacity-40">
+      className={`flex min-h-[100px] h-full w-full flex-col items-center justify-center gap-1 rounded-xl px-2 pb-2 ${actions ? 'pt-10' : 'pt-2'} text-center text-text-secondary hover:text-text-primary hover:bg-bg-hover disabled:opacity-40`}>
       <Plus size={18}/><span className="text-[11px]">{busy ? 'Uploading…' : label}</span>
       {hint && <span className="text-[10px] text-text-muted">{hint}</span>}
     </button>
-    {urlImport && <div className="absolute right-0.5 top-0.5">{urlImport}</div>}
+    {actions && <div className="absolute right-0.5 top-0.5">{actions}</div>}
     <input ref={input} type="file" multiple={multiple} accept={accept} disabled={disabled || busy} className="hidden" aria-label={`${label} files`}
       onChange={event => { onFiles(Array.from(event.target.files || [])); event.currentTarget.value = '' }}/>
   </div>

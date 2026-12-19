@@ -291,7 +291,7 @@ export function EditorMediaBin({ compact = false }: { compact?: boolean }) {
               className="flex min-h-9 min-w-0 flex-1 items-center justify-center gap-1 rounded-lg border border-dashed border-border-light bg-bg-tertiary px-1.5 text-[11px] font-medium text-text-secondary hover:border-accent-blue/50 hover:text-accent-blue disabled:opacity-50">
               {uploading ? <Loader2 size={12} className="shrink-0 animate-spin" /> : <Upload size={12} className="shrink-0" />}<span className="truncate">Upload</span>
             </button>
-            <MediaUrlImportButton disabled={!project || uploading} workspace={project?.workspace}
+            <MediaUrlImportButton library={false} disabled={!project || uploading} workspace={project?.workspace}
               className="grid min-h-9 min-w-8 shrink-0 place-items-center rounded-lg border border-border bg-bg-tertiary text-text-secondary hover:border-accent-blue/40 hover:text-accent-blue disabled:opacity-40"
               actionLabel="Import to Media" onAsset={recordWebClip}
               secondaryAction={{ label: 'Add to Timeline', apply: async asset => {

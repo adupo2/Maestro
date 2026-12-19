@@ -3,6 +3,7 @@ import { Upload, X } from 'lucide-react'
 import { useStore } from '../../stores/useStore'
 import * as api from '../../api/client'
 import { GalleryInput } from '../shared/GalleryInput'
+import { MediaLibraryButton } from '../shared/MediaLibraryButton'
 
 type SourceKind = 'source' | 'mask'
 
@@ -57,9 +58,12 @@ export function ImageWorkflowControls() {
     const clear = () => isMask ? setMask(null) : setSource(null)
     return (
       <div>
-        <label className="mb-1.5 block text-[11px] uppercase tracking-wider text-text-muted">
-          {isMask ? 'Edit Mask' : 'Source Image'}
-        </label>
+        <div className="mb-1.5 flex items-center justify-between gap-2">
+          <label className="text-[11px] uppercase tracking-wider text-text-muted">
+            {isMask ? 'Edit Mask' : 'Source Image'}
+          </label>
+          <MediaLibraryButton label={isMask ? 'edit mask' : 'source image'} kinds={['image']} disabled={!!uploading} onFile={file => upload(kind, file)} />
+        </div>
         {path ? (
           <div className="relative overflow-hidden rounded-lg border border-border bg-bg-tertiary">
             {url && (

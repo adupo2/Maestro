@@ -32,6 +32,19 @@ class GalleryLibraryTests(unittest.TestCase):
             }), encoding="utf-8")
         return path
 
+    def test_uploads_list_source_formats_and_original_names(self):
+        uploads = self.root / 'uploads'
+        uploads.mkdir()
+        self.media('uploads', 'a1b2.mov', metadata={'original_filename': 'Holiday trip.mov'})
+        self.media('uploads', 'c3d4.png')
+        self.media('default', 'unfinished.mov')
+        listing = self.library.list([('__uploads__', str(uploads))], media_filter='videos')
+        self.assertEqual([(item['name'], item['type'], item['original_filename']) for item in listing['outputs']],
+                         [('a1b2.mov', 'video', 'Holiday trip.mov')])
+        found = self.library.list([('__uploads__', str(uploads))], search='holiday')
+        self.assertEqual([item['name'] for item in found['outputs']], ['a1b2.mov'])
+        self.assertEqual(self.library.list(self.folders)['outputs'], [])
+
     def test_same_name_origins_and_combined_filters(self):
         self.media("default", "same.mp4", params={"prompt": "Enhanced beach", "_image_original_prompt": "Old harbor"})
         self.media("Folder-B", "same.mp4", params={"prompt": "Enhanced mountain"})

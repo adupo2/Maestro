@@ -6,13 +6,14 @@ import * as api from '../../api/client'
 import { GalleryInput } from '../shared/GalleryInput'
 import { MediaUrlImportButton } from '../shared/MediaUrlImportButton'
 import { loadMediaInput } from '../../lib/mediaInput'
+import { MediaLibraryButton } from '../shared/MediaLibraryButton'
 
 function ClipDropZone({ label, file, url, duration, onUpload, importLabel, onImport, onClear }: {
   label: string
   file: File | null
   url: string
   duration: number
-  onUpload: (file: File) => void
+  onUpload: (file: File) => void | boolean | Promise<void | boolean>
   importLabel: string
   onImport: (asset: WebMediaAsset) => void | boolean | Promise<void | boolean>
   onClear: () => void
@@ -43,7 +44,10 @@ function ClipDropZone({ label, file, url, duration, onUpload, importLabel, onImp
             {label}{duration > 0 ? ` ${duration.toFixed(1)}s` : ''}
           </div>
         </div>
-        <MediaUrlImportButton label={importLabel} kind="video" onAsset={onImport} />
+        <div className="flex shrink-0 flex-col gap-1">
+        <MediaLibraryButton label={importLabel} kinds={['video', 'image']} onFile={onUpload} onAsset={onImport} />
+        <MediaUrlImportButton library={false} label={importLabel} kind="video" onAsset={onImport} />
+      </div>
       </div>
     )
   }
@@ -66,7 +70,10 @@ function ClipDropZone({ label, file, url, duration, onUpload, importLabel, onImp
           onChange={e => { const f = e.target.files?.[0]; if (f) onUpload(f) }}
         />
       </div>
-      <MediaUrlImportButton label={importLabel} kind="video" onAsset={onImport} />
+      <div className="flex shrink-0 flex-col gap-1">
+        <MediaLibraryButton label={importLabel} kinds={['video', 'image']} onFile={onUpload} onAsset={onImport} />
+        <MediaUrlImportButton library={false} label={importLabel} kind="video" onAsset={onImport} />
+      </div>
     </div>
   )
 }

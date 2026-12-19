@@ -3,6 +3,7 @@ import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, Camera, Download, Film, Load
 import * as api from '../../api/worlds'
 import type { WorldRecord, WorldRequest, WorldRequestFields, WorldRequestReceipt } from '../../api/worlds'
 import { LingBotReconstruction } from './LingBotReconstruction'
+import { MediaLibraryButton } from '../shared/MediaLibraryButton'
 
 const PENDING_KEY = 'maestro.worlds.pending-request.v1'
 const MOVE_ACTIONS = [
@@ -490,9 +491,11 @@ export function WorldExplorer({ open = true, onClose }: WorldExplorerProps) {
             {createModelType === api.IRIS_MODEL_TYPE && <div className="mt-2 space-y-2 rounded-lg border border-border bg-bg-secondary p-2.5">
               <label htmlFor="iris-start-image" className="block text-[10px] font-medium text-text-secondary">Required starting image</label>
               <input id="iris-start-image" aria-label="Iris starting image" type="file" accept="image/jpeg,image/png,image/webp" disabled={uploadingImages || inFlight} onChange={event => { void chooseStartImage(event.currentTarget.files?.[0]); event.currentTarget.value = '' }} className="block w-full text-[10px] text-text-secondary file:mr-2 file:rounded file:border-0 file:bg-bg-primary file:px-2 file:py-1 file:text-text-primary" />
+              <MediaLibraryButton label="Iris starting image" kinds={['image']} disabled={uploadingImages || inFlight} onFile={chooseStartImage} />
               {startImage && <div className="truncate text-[10px] text-text-muted">Ready: {startImage.name}</div>}
               <label htmlFor="iris-reference-images" className="block text-[10px] font-medium text-text-secondary">Optional character views (up to five)</label>
               <input id="iris-reference-images" aria-label="Iris character reference images" type="file" multiple accept="image/jpeg,image/png,image/webp" disabled={uploadingImages || inFlight || referenceImages.length >= 5} onChange={event => { void chooseReferenceImages(Array.from(event.currentTarget.files || [])); event.currentTarget.value = '' }} className="block w-full text-[10px] text-text-secondary file:mr-2 file:rounded file:border-0 file:bg-bg-primary file:px-2 file:py-1 file:text-text-primary" />
+              <MediaLibraryButton label="Iris character views" kinds={['image']} disabled={uploadingImages || inFlight || referenceImages.length >= 5} maxItems={5 - referenceImages.length} onFiles={chooseReferenceImages} />
               {referenceImages.length > 0 && <ul className="space-y-0.5 text-[10px] text-text-muted">{referenceImages.map((image, index) => <li key={image.id}>{index + 1}. {image.name}</li>)}</ul>}
               {uploadingImages && <p className="text-[10px] text-text-muted">Uploading image…</p>}
               <p className="text-[10px] leading-relaxed text-text-muted">Each action adds 12 frames per block at 16 fps. Iris video is silent; no audio is generated.</p>

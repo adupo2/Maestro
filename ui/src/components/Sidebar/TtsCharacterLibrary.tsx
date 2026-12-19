@@ -6,6 +6,7 @@ import { characterDisplayName } from '../../lib/characters'
 import { ExportCharacterButton, ImportCharacterButton } from '../Characters/CharacterFileActions'
 import { MediaUrlImportButton } from '../shared/MediaUrlImportButton'
 import { CharacterToolbarItem, SidebarDialog } from './SidebarPanels'
+import { MediaLibraryButton } from '../shared/MediaLibraryButton'
 
 export function TtsCharacterLibrary({ onSelect, onCharactersChange, selectedIds, canAdd, disabled, switchToClone }: {
   onSelect: (character: SavedOmniCharacter) => void
@@ -146,7 +147,8 @@ export function TtsCharacterLibrary({ onSelect, onCharactersChange, selectedIds,
                 <label className="block min-w-0 flex-1 text-[10px] text-text-secondary">Image or video
                   <input aria-label="New character image or video" type="file" onChange={event => setVisual(event.target.files?.[0] ?? null)} className="mt-1 block w-full text-[10px]" />
                 </label>
-                <MediaUrlImportButton label="character video" kind="video" disabled={disabled || saving} onFile={file => setVisual(file)} />
+                <MediaLibraryButton label="character visual" kinds={['image', 'video']} disabled={disabled || saving} onFile={file => setVisual(file)} />
+                <MediaUrlImportButton library={false} label="character video" kind="video" disabled={disabled || saving} onFile={file => setVisual(file)} />
               </div>
               <div className="flex min-w-0 items-end gap-2">
                 <label className="block min-w-0 flex-1 text-[10px] text-text-secondary">Voice audio or video

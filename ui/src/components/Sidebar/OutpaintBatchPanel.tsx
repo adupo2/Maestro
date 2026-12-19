@@ -3,6 +3,7 @@ import { useStore } from '../../stores/useStore'
 import * as api from '../../api/client'
 import { trackMediaFlowJobs } from '../../lib/mediaFlow'
 import { MediaUrlImportButton } from '../shared/MediaUrlImportButton'
+import { MediaLibraryButton } from '../shared/MediaLibraryButton'
 
 export function OutpaintBatchPanel() {
   const [files, setFiles] = useState<Array<{ path: string; name: string }>>([])
@@ -52,7 +53,8 @@ export function OutpaintBatchPanel() {
       <p className="text-text-muted">Uses this canvas's proportional margins, prompt, model and quality for each full video.</p>
       <div className="flex min-w-0 items-center gap-2">
         <input type="file" multiple accept="video/*" disabled={busy} onChange={event => { void add(Array.from(event.target.files || [])); event.target.value = '' }} className="min-w-0 w-full flex-1" />
-        <MediaUrlImportButton label="Outpaint video" kind="video" disabled={busy} onFile={file => add([file])} />
+        <MediaLibraryButton label="Outpaint videos" kinds={['video']} disabled={busy} maxItems={256 - files.length} onFiles={add} />
+        <MediaUrlImportButton library={false} label="Outpaint video" kind="video" disabled={busy} onFile={file => add([file])} />
       </div>
       <div className="max-h-36 overflow-auto">{files.map((file, index) => <div key={`${file.path}-${index}`} className="flex gap-2">
         <span className="truncate flex-1">{file.name}</span><button disabled={busy} aria-label={`Remove ${file.name}`} onClick={() => setFiles(previous => previous.filter((_, i) => i !== index))}>×</button>

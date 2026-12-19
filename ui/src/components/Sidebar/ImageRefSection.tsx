@@ -6,6 +6,7 @@ import { CharacterImagePickerButton } from '../Characters/CharacterImagePicker'
 import { CharacterToolbarItem } from './SidebarPanels'
 import { MediaAddTile } from './MediaInputCard'
 import { GalleryInput } from '../shared/GalleryInput'
+import { MediaLibraryButton } from '../shared/MediaLibraryButton'
 
 export function ImageRefSection() {
   const modelOptions = useStore(s => s.modelOptions)
@@ -152,7 +153,8 @@ export function ImageRefSection() {
         {/* Add button / drop zone */}
         {canAddMore && (
           <MediaAddTile label={isAdaptiveImageGenerate && !imageRefs.length && !isInstructionImageEditor ? 'Add source image' : 'Add reference'} hint="Drop or choose an image"
-            accept=".png,.jpg,.jpeg,.webp,.bmp" onFiles={files => addFiles(files.filter(file => file.type.startsWith('image/') || /\.(png|jpe?g|webp|bmp)$/i.test(file.name)))}/>
+            accept=".png,.jpg,.jpeg,.webp,.bmp" onFiles={files => addFiles(files.filter(file => file.type.startsWith('image/') || /\.(png|jpe?g|webp|bmp)$/i.test(file.name)))}
+            actions={<MediaLibraryButton label="reference images" kinds={['image']} maxItems={maxRefs == null ? undefined : maxRefs - imageRefs.length} onFiles={addFiles} />}/>
         )}
       </div>
 

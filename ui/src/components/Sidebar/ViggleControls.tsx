@@ -11,6 +11,7 @@ import { GalleryInput } from '../shared/GalleryInput'
 import { MediaUrlImportButton } from '../shared/MediaUrlImportButton'
 import { characterDisplayName } from '../../lib/characters'
 import type { GenerateParams, ViggleCharacterOptions } from '../../types'
+import { MediaLibraryButton } from '../shared/MediaLibraryButton'
 
 const filename = (path: string) => path.replace(/\\/g, '/').split('/').pop() || path
 const mediaUrl = (path: string) => /[/\\]uploads[/\\]/.test(path)
@@ -246,8 +247,9 @@ export function ViggleControls() {
             <img src={character.reference_url || mediaUrl(character.reference_path)} alt="Character reference" className="h-20 w-20 shrink-0 rounded-lg object-contain bg-black"/>
             <span className="min-w-0 flex-1 break-words text-xs text-text-primary">{character.character_name ? characterDisplayName(character.character_name) : 'Character image'}</span>
           </div>}
-          <div>
-            {input('character', 'Upload image')}
+          <div className="flex items-center gap-1.5">
+            <div className="min-w-0 flex-1">{input('character', 'Upload image')}</div>
+            <MediaLibraryButton label="character image" kinds={['image']} disabled={locked} onFile={file => upload(file, 'character')} />
           </div>
           <label htmlFor="viggle-appearance" className="block text-[11px] text-text-muted">Appearance (optional)</label>
           <textarea id="viggle-appearance" disabled={locked} value={character.appearance_prompt} rows={3} maxLength={8000}
@@ -286,7 +288,10 @@ export function ViggleControls() {
           {edited && <button type="button" aria-label="Remove edited frame" onClick={() => setParam('_viggle_edited_frame', undefined)} className="p-2 text-text-muted"><X size={14} /></button>}
         </div>
         {edited && <img src={mediaUrl(edited)} alt="Edited reference frame" className="max-h-48 w-full rounded-xl object-contain bg-black" />}
-        {input('image', edited ? 'Replace edited frame' : 'Upload edited frame')}
+        <div className="flex items-center gap-1.5">
+          <div className="min-w-0 flex-1">{input('image', edited ? 'Replace edited frame' : 'Upload edited frame')}</div>
+          <MediaLibraryButton label="edited frame" kinds={['image']} disabled={locked} onFile={file => upload(file, 'image')} />
+        </div>
         <button type="button" disabled={!source || !sourceReady || locked} onClick={async () => {
           setBusy(true); setError('')
           try {

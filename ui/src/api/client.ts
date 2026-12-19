@@ -1,6 +1,7 @@
 import type { DirectorModelCompatibility, EditorOperationCreateRequest, EditorOperationRecord, EditorOperationTransitionRequest, GenerationPreview, GenerationPreviewSupport, H3WindowPlan, LTXWindowPlan, MiniMaxH3Reference, ProductionPlan, SavedOmniCharacter, ScailResolutionProfile } from '../types'
 import type { KreaIdentitySettings } from '../lib/kreaIdentityControls'
 import { getJson } from './readRequest'
+import { managedFile } from '../lib/managedMedia'
 
 const BASE = ''  // same origin in production; Vite proxy handles /api in dev
 
@@ -60,6 +61,8 @@ export interface ApiOutput {
   id?: string
   path?: string
   name: string
+  /** The name an upload had on the user's device. */
+  original_filename?: string
   type: 'video' | 'image' | 'audio'
   mode: string | null
   favorite?: boolean
@@ -2122,6 +2125,9 @@ export async function uploadImage(file: File, options?: { reuseIdentical?: boole
   duration_seconds?: number
   has_audio?: boolean
 }> {
+  // Library files are already stored. Compressed audio still needs conversion.
+  const stored = managedFile(file)
+  if (stored && !/\.(mp3|m4a|aac)$/i.test(stored.filename)) return stored
   const form = new FormData()
   form.append('file', file)
   const query = options?.reuseIdentical ? '?reuse_identical=true' : ''
@@ -2618,6 +2624,8 @@ export async function uploadAudio(file: File): Promise<{
   url: string
   duration_seconds?: number | null
 }> {
+  const stored = managedFile(file)
+  if (stored && /\.(wav|flac|ogg)$/i.test(stored.filename)) return stored
   const form = new FormData()
   form.append('file', file)
   const res = await fetch(`${BASE}/api/v1/upload-audio`, {

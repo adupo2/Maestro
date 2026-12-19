@@ -4,6 +4,7 @@ import { uploadAudio, uploadImage } from '../../api/client'
 import * as api from '../../api/comfyui'
 import { useStore } from '../../stores/useStore'
 import { MediaUrlImportButton } from '../shared/MediaUrlImportButton'
+import { MediaLibraryButton } from '../shared/MediaLibraryButton'
 
 const OWNED_RUN_KEY = 'maestro.comfyui.owned-run.v1'
 
@@ -691,6 +692,8 @@ function BindingField({ binding, choices = [], value, uploading, onChange, onCle
     <div className="min-w-0">
       {isMedia ? <div className="flex min-w-0 flex-wrap items-center gap-1.5">
         <label htmlFor={id} className="inline-flex cursor-pointer items-center gap-1 rounded-md border border-border bg-bg-primary px-2 py-1.5 text-[9px] text-text-secondary hover:text-text-primary">{uploading ? <Loader2 size={10} className="animate-spin" /> : <Upload size={10} />}{uploading ? 'Uploading…' : 'Upload ' + binding.type}<input id={id} type="file" accept={binding.type === 'image' ? 'image/*' : binding.type === 'video' ? 'video/*' : 'audio/*'} disabled={uploading} className="sr-only" onChange={event => { const file = event.target.files?.[0]; event.target.value = ''; if (file) onFile(file) }} /></label>
+        {binding.type === 'image' && <MediaLibraryButton label={label} kinds={['image']} disabled={uploading}
+          className="inline-grid size-7 shrink-0 place-items-center rounded-md border border-border bg-bg-primary text-text-secondary hover:border-accent-blue/40 hover:text-accent-blue disabled:opacity-40" onFile={onFile} />}
         {(binding.type === 'video' || binding.type === 'audio') && <MediaUrlImportButton label={mediaImportLabel} kind={binding.type}
           disabled={uploading} onFile={onFile} className="inline-grid size-7 shrink-0 place-items-center rounded-md border border-border bg-bg-primary text-text-secondary hover:border-accent-blue/40 hover:text-accent-blue disabled:opacity-40" />}
         {value !== undefined && <><span className="min-w-0 flex-1 break-all font-mono text-[8px] text-text-muted">{displayValue(value)}</span><button type="button" onClick={onClear} className="text-[8px] text-text-muted underline">Clear</button></>}

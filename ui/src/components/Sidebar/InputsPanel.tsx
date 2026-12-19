@@ -11,6 +11,7 @@ import {
   continuationFirstWindowFrames,
   durationWindowPlan,
 } from '../../lib/durationPlanning'
+import { MediaLibraryButton } from '../shared/MediaLibraryButton'
 
 // Unified, media-driven "Inputs" panel for Studio Frames mode (image_mode 0).
 //
@@ -682,7 +683,7 @@ export function InputsPanel() {
           </div>
         ) : (
           <AddTile label="Video to extend" icon={<Film size={18} />} onClick={() => pickFile('video/*', handleAddExtendSource)} onDropFile={handleAddExtendSource} dropAccept="video"
-            urlImport={<MediaUrlImportButton kind="video" label="extension source" onFile={handleAddExtendSource} />} />
+            actions={<MediaUrlImportButton kind="video" label="extension source" onFile={handleAddExtendSource} />} />
         ))}
 
         {/* Unified "Frame" tiles — start / end / injected keyframes, one concept,
@@ -715,7 +716,8 @@ export function InputsPanel() {
         ))}
         {canAddFrame && (
           <AddTile label={frameUploading ? 'Uploading…' : frameTiles.length ? 'Add frame' : supportsEndFrame ? 'Start / end frame' : 'Start frame'} icon={<Plus size={18} />}
-            onClick={() => frameImageInputRef.current?.click()} onDropFile={handleAddFrameSmart} dropAccept="image" />
+            onClick={() => frameImageInputRef.current?.click()} onDropFile={handleAddFrameSmart} dropAccept="image"
+            actions={<MediaLibraryButton label="frame image" kinds={['image']} disabled={frameUploading} onFile={handleAddFrameSmart} />} />
         )}
 
         {/* Soundtrack (audio) */}
@@ -725,7 +727,7 @@ export function InputsPanel() {
             onSelect={() => setSelected(selected === 'audio' ? null : 'audio')} />
         ) : supportsSoundtrack && (
           <AddTile label="Soundtrack" icon={<Music size={18} />} onClick={() => pickFile('.wav,.mp3,.flac,.ogg,.m4a,.mp4,.mov,.mkv,.webm', handleAddSoundtrack)} onDropFile={handleAddSoundtrack}
-            urlImport={<MediaUrlImportButton kind="audio" label="soundtrack" onAsset={handleAddSoundtrack} />} />
+            actions={<MediaUrlImportButton kind="audio" label="soundtrack" onAsset={handleAddSoundtrack} />} />
         )}
 
         {/* Control video */}
@@ -735,7 +737,7 @@ export function InputsPanel() {
             onSelect={() => setSelected(selected === 'ctrlvid' ? null : 'ctrlvid')} />
         ) : supportsControlVid && (
           <AddTile label="Control video" icon={<Film size={18} />} onClick={() => pickFile('.mp4,.webm,.mkv,.mov', handleAddControlVid)} onDropFile={handleAddControlVid} dropAccept="video"
-            urlImport={<MediaUrlImportButton kind="video" label="control video" onAsset={handleAddControlVid} />} />
+            actions={<MediaUrlImportButton kind="video" label="control video" onAsset={handleAddControlVid} />} />
         )}
 
         {/* Guide video (motion source) — guide_custom_choices models (SCAIL-2 etc.) */}
@@ -745,7 +747,7 @@ export function InputsPanel() {
             onSelect={() => setSelected(selected === 'guidevid' ? null : 'guidevid')} />
         ) : supportsGuideVid && (
           <AddTile label="Control video" icon={<Film size={18} />} onClick={() => pickFile('.mp4,.webm,.mkv,.mov', handleAddGuideVid)} onDropFile={handleAddGuideVid} dropAccept="video"
-            urlImport={<MediaUrlImportButton kind="video" label="control video" onAsset={handleAddGuideVid} />} />
+            actions={<MediaUrlImportButton kind="video" label="control video" onAsset={handleAddGuideVid} />} />
         )}
 
         {/* Voice reference (ID-LoRA) — keeps the speaker's voice consistent. */}
@@ -756,7 +758,7 @@ export function InputsPanel() {
             onSelect={() => setSelected(selected === 'voiceref' ? null : 'voiceref')} />
         ) : (
           <AddTile label="Voice ref" icon={<Mic size={18} />} onClick={() => pickFile('.wav,.mp3,.flac,.ogg,.m4a', setDirectorVoiceRef)} onDropFile={setDirectorVoiceRef} dropAccept="audio"
-            urlImport={<MediaUrlImportButton kind="audio" label="voice reference" onFile={setDirectorVoiceRef} />} />
+            actions={<MediaUrlImportButton kind="audio" label="voice reference" onFile={setDirectorVoiceRef} />} />
         ))}
 
         {/* Reference images (ordered; first = main subject/landscape). Drag to reorder. */}
@@ -783,7 +785,8 @@ export function InputsPanel() {
             </div>
           </div>
         ))}
-        {supportsRefs && canAddRef && <AddTile label="Reference" icon={<Plus size={18} />} onClick={pickReferences} onDropFile={addImageRef} dropAccept="image" />}
+        {supportsRefs && canAddRef && <AddTile label="Reference" icon={<Plus size={18} />} onClick={pickReferences} onDropFile={addImageRef} dropAccept="image"
+          actions={<MediaLibraryButton label="reference images" kinds={['image']} maxItems={maxRefs == null ? undefined : maxRefs - imageRefs.length} onFiles={files => files.forEach(addImageRef)} />} />}
       </div>
 
       {/* Option strip — Frame: position picker (routes start / end / inject
@@ -1058,10 +1061,10 @@ function Row({ label, value }: { label: string; value: string }) {
   )
 }
 
-function AddTile({ label, icon, onClick, onDropFile, dropAccept, urlImport }: {
+function AddTile({ label, icon, onClick, onDropFile, dropAccept, actions }: {
   label: string; icon?: React.ReactNode; onClick: () => void
   onDropFile?: (f: File) => void; dropAccept?: 'image' | 'audio' | 'video'
-  urlImport?: React.ReactNode
+  actions?: React.ReactNode
 }) {
   const handleDrop = (e: React.DragEvent) => {
     e.preventDefault()
@@ -1075,11 +1078,11 @@ function AddTile({ label, icon, onClick, onDropFile, dropAccept, urlImport }: {
       <button type="button" onClick={onClick}
         onDrop={onDropFile ? handleDrop : undefined}
         onDragOver={onDropFile ? (e => e.preventDefault()) : undefined}
-        className={`flex h-full w-full flex-col items-center justify-center gap-1 rounded-xl border border-dashed border-border bg-bg-tertiary/30 text-text-secondary transition-colors hover:border-accent-blue hover:bg-bg-hover hover:text-text-primary ${urlImport ? '@max-[104px]:pt-10' : ''}`}>
+        className={`flex h-full w-full flex-col items-center justify-center gap-1 rounded-xl border border-dashed border-border bg-bg-tertiary/30 text-text-secondary transition-colors hover:border-accent-blue hover:bg-bg-hover hover:text-text-primary ${actions ? 'pt-10 pb-1.5' : ''}`}>
         {icon ?? <Plus size={18} />}
         <span className="px-1 text-center text-[11px] leading-tight">{label}</span>
       </button>
-      {urlImport && <div className="absolute right-1 top-1">{urlImport}</div>}
+      {actions && <div className="absolute right-1 top-1">{actions}</div>}
     </div>
   )
 }

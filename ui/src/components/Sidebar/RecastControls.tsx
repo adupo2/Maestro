@@ -10,6 +10,7 @@ import { loadMediaInput } from '../../lib/mediaInput'
 import { InfoTooltip } from './InfoTooltip'
 import { ScailResolutionSelector } from './ScailResolutionSelector'
 import * as api from '../../api/client'
+import { MediaLibraryButton } from '../shared/MediaLibraryButton'
 
 const MAPPING_COLORS = ['#0000ff', '#ff0000', '#00c853', '#ff00ff', '#00cfd1']
 const MAPPING_LABELS = ['A', 'B', 'C', 'D', 'E']
@@ -336,7 +337,10 @@ export function RecastControls() {
               </div>
 
               <div>
-                <label className="text-[9px] text-text-muted block mb-0.5">Replacement image</label>
+                <div className="mb-1 flex items-center justify-between gap-2">
+                  <label className="text-[9px] text-text-muted">Replacement image</label>
+                  <MediaLibraryButton label={`Character ${MAPPING_LABELS[mappingIndex]} image`} kinds={['image']} onFile={file => handlePrimaryUpload(mappingIndex, file)} />
+                </div>
                 {!mapping.refPath ? (
                   <label className="block border border-dashed border-border rounded p-3 text-center cursor-pointer hover:border-accent-blue/50 hover:bg-bg-hover/30">
                     <Upload size={15} className="mx-auto mb-1 text-text-muted" />
@@ -416,6 +420,7 @@ export function RecastControls() {
                         />
                       </label>
                     )}
+                    {mapping.additionalRefs.length < 4 && <MediaLibraryButton label="additional character views" kinds={['image']} maxItems={4 - mapping.additionalRefs.length} onFiles={files => handleAdditionalUploads(mappingIndex, files)} />}
                   </div>
                 </div>
               )}

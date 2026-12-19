@@ -1,5 +1,6 @@
 import { Upload, X } from 'lucide-react'
 import { useStore } from '../../stores/useStore'
+import { MediaLibraryButton } from '../shared/MediaLibraryButton'
 
 function ClipDropZone({ file, onFile, onClear }: {
   file: File | null
@@ -82,6 +83,7 @@ export function MultiClipEditor() {
               <span className="text-[10px] text-text-muted ml-auto">
                 {slidingWindowSeconds}s
               </span>
+              <MediaLibraryButton label={`clip ${i + 1} start image`} kinds={['image']} onFile={f => setClipStartImage(i, f)} />
             </div>
 
             <ClipDropZone

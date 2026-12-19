@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { Link2 } from 'lucide-react'
 import { webMediaFile, type WebMediaKind } from '../../api/webMedia'
 import { useStore } from '../../stores/useStore'
+import { MediaLibraryButton } from './MediaLibraryButton'
 import { MediaUrlImportDialog, type WebMediaAction } from './MediaUrlImportDialog'
 
 type FileReceiver = (file: File) => void | boolean | Promise<void | boolean>
@@ -15,19 +16,23 @@ type Props = {
   actionLabel?: string
   secondaryAction?: WebMediaAction
   onCharacter?: WebMediaAction['applyCharacter']
+  /** Set to false when the input has its own library button or media bin. */
+  library?: boolean
 } & (
   | { onFile: FileReceiver; onAsset?: never }
   | { onAsset: WebMediaAction['apply']; onFile?: never }
 )
 
-/** Place beside native uploads so each URL opens with the correct destination. */
+/** Place beside native uploads: choose from the library, or import from a URL. */
 export function MediaUrlImportButton({
-  label, kind = 'any', className, disabled, workspace, actionLabel = 'Use clip', secondaryAction, onFile, onAsset, onCharacter,
+  label, kind = 'any', className, disabled, workspace, actionLabel = 'Use clip', secondaryAction, onFile, onAsset, onCharacter, library = true,
 }: Props) {
   const [destinationWorkspace, setDestinationWorkspace] = useState<string | null>(null)
   const title = label ? 'Import ' + label + ' from URL' : 'Import from URL'
 
-  return <>
+  return <span className="inline-flex shrink-0 items-center gap-1">
+    {library && <MediaLibraryButton label={label || 'media'} kinds={kind === 'any' ? ['video', 'audio'] : [kind]}
+      disabled={disabled} className={className} onFile={onFile} onAsset={onAsset} />}
     <button type="button" disabled={disabled} title={title} aria-label={title} aria-haspopup="dialog"
       onClick={event => {
         event.stopPropagation()
@@ -44,5 +49,5 @@ export function MediaUrlImportButton({
       secondaryAction={secondaryAction}
       onClose={() => setDestinationWorkspace(null)}
     />}
-  </>
+  </span>
 }

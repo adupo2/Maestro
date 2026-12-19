@@ -13,6 +13,7 @@ import {
   kandinskyVideoSrOptions,
   normalizeKandinskyCreativity,
 } from '../../lib/kandinskySr'
+import { MediaLibraryButton } from '../shared/MediaLibraryButton'
 
 export function MediaFlowPanel({ image = false }: { image?: boolean }) {
   const dlss = useDlssAvailability()
@@ -68,7 +69,9 @@ export function MediaFlowPanel({ image = false }: { image?: boolean }) {
       <div className="flex min-w-0 items-center gap-2">
         <input type="file" multiple accept={image ? 'image/*' : 'video/*'} disabled={busy}
           onChange={event => { void addFiles(Array.from(event.target.files || [])); event.target.value = '' }} className="min-w-0 w-full flex-1 text-xs" />
-        {!image && <MediaUrlImportButton label="Media Flow video" kind="video" disabled={busy} onFile={file => addFiles([file])} />}
+        <MediaLibraryButton label={image ? 'Media Flow images' : 'Media Flow videos'} kinds={[image ? 'image' : 'video']}
+          disabled={busy} maxItems={256 - files.length} onFiles={addFiles} />
+        {!image && <MediaUrlImportButton library={false} label="Media Flow video" kind="video" disabled={busy} onFile={file => addFiles([file])} />}
       </div>
       {!image && <button className="text-accent-blue disabled:opacity-40" disabled={!current || current.type !== 'video' || busy}
         onClick={() => { if (current) setFiles(previous => [...previous, { path: current.name, name: current.name }]) }}>Add selected gallery video</button>}

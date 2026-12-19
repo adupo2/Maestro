@@ -27,6 +27,7 @@ import {
   supportsH3VaeUpsampling,
 } from '../../lib/h3VaeUpsampling'
 import type { DirectorPipelineType, DirectorShotImageGuidance, DirectorSkill, ModelOptions, ShortFilmCharacter, ShortFilmPath } from '../../types'
+import { MediaLibraryButton } from '../shared/MediaLibraryButton'
 
 // AUDIO_ACCEPT lists both audio formats AND video formats. When a video
 // file is uploaded, the backend's /api/v1/upload-audio endpoint extracts
@@ -1820,6 +1821,7 @@ function ReferenceImageUpload({
       <GalleryInput kind="image" label="Director reference image" onFile={setReferenceImage}
         getImages={() => referenceImage ? [referenceImage] : refImagePreview ? [{url: refImagePreview, name: 'Director reference'}] : []}
         disabledReason={disabled ? 'References are currently locked.' : undefined} />
+      <div className="flex justify-end"><MediaLibraryButton label="reference photo" kinds={['image']} disabled={disabled} onFile={setReferenceImage} /></div>
       {referenceImage && refImagePreview ? (
         <div className="relative">
           <label className="cursor-pointer block">
@@ -2028,11 +2030,14 @@ function AdditionalRefsSection({ disabled = false }: { disabled?: boolean }) {
           <div>
             <div className="flex items-center justify-between mb-1">
               <span className="text-[10px] text-text-secondary">Character refs</span>
-              <label className="cursor-pointer text-[9px] text-accent-blue hover:underline">
-                + Add
-                <input type="file" accept={IMAGE_ACCEPT} multiple className="hidden"
-                  onChange={e => handleFiles(e.target.files, 'char')} />
-              </label>
+              <div className="flex items-center gap-1.5">
+                <label className="cursor-pointer text-[9px] text-accent-blue hover:underline">
+                  + Add
+                  <input type="file" accept={IMAGE_ACCEPT} multiple className="hidden"
+                    onChange={e => handleFiles(e.target.files, 'char')} />
+                </label>
+                <MediaLibraryButton label="character references" kinds={['image']} disabled={disabled} onFiles={files => files.forEach(addCharRef)} />
+              </div>
             </div>
             {charRefs.length > 0 && (
               <div className="space-y-1">
@@ -2051,11 +2056,14 @@ function AdditionalRefsSection({ disabled = false }: { disabled?: boolean }) {
           <div>
             <div className="flex items-center justify-between mb-1">
               <span className="text-[10px] text-text-secondary">Location refs</span>
-              <label className="cursor-pointer text-[9px] text-accent-blue hover:underline">
-                + Add
-                <input type="file" accept={IMAGE_ACCEPT} multiple className="hidden"
-                  onChange={e => handleFiles(e.target.files, 'loc')} />
-              </label>
+              <div className="flex items-center gap-1.5">
+                <label className="cursor-pointer text-[9px] text-accent-blue hover:underline">
+                  + Add
+                  <input type="file" accept={IMAGE_ACCEPT} multiple className="hidden"
+                    onChange={e => handleFiles(e.target.files, 'loc')} />
+                </label>
+                <MediaLibraryButton label="location references" kinds={['image']} disabled={disabled} onFiles={files => files.forEach(addLocRef)} />
+              </div>
             </div>
             {locRefs.length > 0 && (
               <div className="space-y-1">
@@ -3508,6 +3516,7 @@ function VideoPromptsReview({
                     />
                     {clipImage ? 'Replace' : 'Upload'}
                   </label>
+                  <MediaLibraryButton label={`${isShortFilm ? 'shot' : 'clip'} ${i + 1} image`} kinds={['image']} onFile={file => setClipImage(i, file)} />
                   {clipImage && (
                     <button
                       type="button"

@@ -20,6 +20,7 @@ import { loadMediaInput } from '../../lib/mediaInput'
 import { InfoTooltip } from './InfoTooltip'
 import { ScailResolutionSelector } from './ScailResolutionSelector'
 import * as api from '../../api/client'
+import { MediaLibraryButton } from '../shared/MediaLibraryButton'
 
 const REGION_COLORS = ['#0000ff', '#ff0000', '#00c853', '#ff00ff', '#00cfd1']
 
@@ -276,7 +277,8 @@ export function RestyleControls() {
           {targetFramePath ? 'Edit first frame again' : 'Edit first frame'}
         </button>
 
-        <label className="w-full flex items-center justify-center gap-1.5 px-2 py-1.5 rounded border border-dashed border-border text-[10px] text-text-secondary hover:text-text-primary hover:border-accent-blue/50 cursor-pointer">
+        <div className="flex items-center gap-1.5">
+        <label className="min-w-0 flex-1 flex items-center justify-center gap-1.5 px-2 py-1.5 rounded border border-dashed border-border text-[10px] text-text-secondary hover:text-text-primary hover:border-accent-blue/50 cursor-pointer">
           <Upload size={11} />
           {targetFramePath ? 'Replace edited frame' : 'Upload edited frame'}
           <input
@@ -289,6 +291,8 @@ export function RestyleControls() {
             }}
           />
         </label>
+        <MediaLibraryButton label="edited first frame" kinds={['image']} onFile={handleTargetUpload} />
+        </div>
       </div>
 
       <div className="rounded-lg border border-border overflow-hidden">

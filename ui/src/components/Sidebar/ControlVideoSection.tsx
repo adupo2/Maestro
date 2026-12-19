@@ -6,6 +6,7 @@ import { ChoiceControl } from '../shared/ChoiceControl'
 import { FileUploadZone } from '../shared/FileUploadZone'
 import * as api from '../../api/client'
 import { GalleryInput } from '../shared/GalleryInput'
+import { MediaLibraryButton } from '../shared/MediaLibraryButton'
 
 // Control-media guide: the video/image "process" selector (depth / pose / etc.)
 // plus the control-media upload.
@@ -113,7 +114,9 @@ export function ControlVideoSection({ galleryOnly = false }: { galleryOnly?: boo
             label={uploading ? 'Uploading...' : isImageMode ? 'Drop control image (.png, .jpg, .webp)' : 'Drop control video (.mp4, .webm)'}
             accept={isImageMode ? '.png,.jpg,.jpeg,.webp,.bmp' : '.mp4,.webm,.avi,.mov'}
             filename={restoredGuideFilename}
-            urlImport={!isImageMode && <MediaUrlImportButton kind="video" label="control video" disabled={uploading} onAsset={handleUpload} />}
+            urlImport={isImageMode
+              ? <MediaLibraryButton label="control image" kinds={['image']} disabled={uploading} onFile={handleUpload} />
+              : <MediaUrlImportButton kind="video" label="control video" disabled={uploading} onAsset={handleUpload} />}
             videoUrl={!isImageMode && restoredGuideFilename ? api.getFileUrl(restoredGuideFilename) : undefined}
             onFile={handleUpload}
             onClear={() => {

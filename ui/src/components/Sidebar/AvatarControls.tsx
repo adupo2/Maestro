@@ -13,6 +13,7 @@ import {
   parseAvatarSpeakerRegions,
   type AvatarSpeakerRegion,
 } from '../../lib/avatarWorkflow'
+import { MediaLibraryButton } from '../shared/MediaLibraryButton'
 
 type AudioSlot = 'voice1' | 'voice2'
 type SpeakerField = keyof AvatarSpeakerRegion
@@ -460,6 +461,7 @@ export function AvatarControls() {
             </label>
           )}
         </div>
+        <div className="flex justify-end"><MediaLibraryButton label="anchor image" kinds={['image']} onFile={handleAnchorFile} /></div>
         <GalleryInput kind="image" label="avatar anchor image" onFile={handleAnchorFile} getImages={getAnchorGalleryImages} />
         {anchorError && <p role="alert" className="text-[10px] text-red-400">{anchorError}</p>}
       </div>

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { ArrowDown, ArrowUp, Download, Loader2, X } from 'lucide-react'
 import * as generationApi from '../../api/client'
 import { MediaUrlImportButton } from '../shared/MediaUrlImportButton'
+import { MediaLibraryButton } from '../shared/MediaLibraryButton'
 
 const MODEL_TYPE = 'lingbot_map2'
 const SUBMISSION_KEY = 'maestro.worlds.lingbot-submission.v1'
@@ -285,6 +286,7 @@ export function LingBotReconstruction() {
       <div className="mt-3 space-y-2 rounded-lg border border-border bg-bg-secondary p-2.5">
         <label htmlFor="lingbot-photos" className="block text-[10px] font-medium text-text-secondary">Ordered photos</label>
         <input id="lingbot-photos" aria-label="Ordered LingBot scene photos" type="file" multiple accept="image/jpeg,image/png,image/webp" disabled={busy || photos.length >= MAX_PHOTOS} onChange={event => { void addPhotos(Array.from(event.currentTarget.files || [])); event.currentTarget.value = '' }} className="block w-full text-[10px] text-text-secondary file:mr-2 file:rounded file:border-0 file:bg-bg-primary file:px-2 file:py-1 file:text-text-primary" />
+        <MediaLibraryButton label="LingBot scene photos" kinds={['image']} disabled={busy || photos.length >= MAX_PHOTOS} maxItems={MAX_PHOTOS - photos.length} onFiles={addPhotos} />
         {photos.length > 0 && <ol className="max-h-36 space-y-1 overflow-y-auto text-[10px] text-text-muted">
           {photos.map((photo, index) => <li key={`${photo.path}-${index}`} className="flex min-w-0 items-center gap-1">
             <span className="w-5 shrink-0 text-right">{index + 1}.</span>
