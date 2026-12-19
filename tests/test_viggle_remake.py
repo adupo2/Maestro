@@ -140,6 +140,12 @@ class ViggleRemakeTests(unittest.TestCase):
         self.assertEqual(viggle_remake.bfs_window_size(345, 124), 107)
         self.assertEqual(viggle_remake.bfs_window_size(345, 0), viggle_remake.MAX_FRAMES)
 
+    def test_only_bfs_declares_video_continuation(self):
+        base = {"fps": 24, "sliding_window_defaults": {}}
+        self.assertTrue(viggle_remake.model_definition(base, "swap_aligned")["video_continuation"])
+        self.assertFalse(viggle_remake.model_definition(base, "swap")["video_continuation"])
+        self.assertFalse(viggle_remake.model_definition(base, "edit")["video_continuation"])
+
     def test_bfs_window_choice_is_validated(self):
         self.assertEqual(viggle_remake.bfs_window_choice(None), 0)
         self.assertEqual(viggle_remake.bfs_window_choice("175"), 175)

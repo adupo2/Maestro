@@ -107,6 +107,10 @@ def model_definition(base, mode):
     if aligned_guide:
         result.update({
             "minimax_h3_aligned_guide": True,
+            # Windowed BFS passes continue from the previous pass's frames
+            # (see BFS_WINDOW_OVERLAP); WGP rejects multi-window jobs from
+            # T2V-class models unless they declare this.
+            "video_continuation": True,
             "minimax_h3_two_pass_compatible": False,
             "minimax_h3_turbo_eligible": False,
             "minimax_h3_accelerators_allowed": False,
