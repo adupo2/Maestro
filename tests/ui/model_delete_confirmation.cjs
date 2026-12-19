@@ -18,7 +18,10 @@ async function loadTransformed(entry, dependencies = {}) {
 (async () => {
   const format = await loadTransformed('ui/src/lib/format.ts');
   const { modelDeleteConfirmationMessage } = await loadTransformed('ui/src/lib/modelDelete.ts', { './format': format });
-  const api = await loadTransformed('ui/src/api/client.ts', { './readRequest': { getJson: async () => ({}) } });
+  const managedMedia = await loadTransformed('ui/src/lib/managedMedia.ts');
+  const api = await loadTransformed('ui/src/api/client.ts', {
+    './readRequest': { getJson: async () => ({}) }, '../lib/managedMedia': managedMedia,
+  });
   const preview = {
     model_type: 'shared_base',
     name: 'Shared Base Checkpoint',

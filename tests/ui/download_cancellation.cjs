@@ -184,6 +184,7 @@ const readRequest = loadTypeScript('ui/src/api/readRequest.ts', () => {
 }, {fetch: (url, init) => fetchHandler(url, init)});
 const api = loadTypeScript('ui/src/api/client.ts', name => {
   if (name === './readRequest') return readRequest;
+  if (name === '../lib/managedMedia') return loadTypeScript('ui/src/lib/managedMedia.ts', () => ({}));
   throw new Error(`client.ts unexpectedly imported runtime module ${name}`);
 }, {fetch: (url, init) => fetchHandler(url, init)});
 

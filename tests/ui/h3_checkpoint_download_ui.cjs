@@ -119,6 +119,7 @@ async function testH3ChoicesAreSubmittedAndHttp400IsVisible() {
     if (name === './readRequest') return {
       getJson: () => { throw new Error('Unexpected GET request in checkpoint POST regression'); },
     };
+    if (name === '../lib/managedMedia') return loadTypeScript('ui/src/lib/managedMedia.ts', () => ({}));
     throw new Error(`client.ts unexpectedly imported runtime module ${name}`);
   }, {
     fetch: async (url, init = {}) => {
