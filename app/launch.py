@@ -355,15 +355,17 @@ api = FastAPI(title="Maestro API", version="1.0.0")
 api.add_middleware(UIStartupGZipMiddleware)
 api.add_event_handler("startup", configure_http_runtime)
 
-# Upload size caps — enforced in upload handlers. Tuned for real-world
-# media the app actually ingests; anything larger is almost certainly
-# abuse or a user mistake.
-MAX_IMAGE_UPLOAD_BYTES = 500 * 1024 * 1024   # 500 MB (generic /api/v1/upload handles images and videos)
-# Bumped from 250 MB → 500 MB when /api/v1/upload-audio was extended
-# to accept video files for audio extraction. A 5-min 1080p H.264
-# music video runs ~30-100 MB; longer reference clips can push
-# higher. 500 MB covers ~25-50 min of typical music-video bitrates.
-MAX_AUDIO_UPLOAD_BYTES = 500 * 1024 * 1024   # 500 MB (also covers video-for-audio-extract)
+# Media uploads have no size cap: long source videos (Remake, Animate) can
+# be several GB. Handlers stream them to disk instead of holding them in RAM.
+_UPLOAD_COPY_CHUNK_BYTES = 8 * 1024 * 1024
+
+
+async def _save_upload_file(file: UploadFile, path: str) -> None:
+    """Stream an upload to ``path`` without reading it into memory."""
+    await file.seek(0)
+    with open(path, "wb") as target:
+        while chunk := await file.read(_UPLOAD_COPY_CHUNK_BYTES):
+            target.write(chunk)
 
 
 def _safe_join(base: str, *parts: str) -> str | None:
@@ -11232,24 +11234,13 @@ async def upload_audio(request: Request, file: UploadFile = File(...)):
             ),
         )
 
-    # Pre-check via Content-Length to reject obviously-too-large uploads
-    # before we read them into memory. The post-read length check below
-    # is the authoritative one since Content-Length can be spoofed.
-    cl = request.headers.get("content-length")
-    if cl and cl.isdigit() and int(cl) > MAX_AUDIO_UPLOAD_BYTES:
-        raise HTTPException(status_code=413, detail="File too large (max 500 MB)")
-
     upload_dir = os.path.join(os.getcwd(), "uploads", "audio")
     os.makedirs(upload_dir, exist_ok=True)
 
     unique_name = f"{uuid.uuid4().hex[:8]}{ext}"
     filepath = os.path.join(upload_dir, unique_name)
 
-    content = await file.read()
-    if len(content) > MAX_AUDIO_UPLOAD_BYTES:
-        raise HTTPException(status_code=413, detail="File too large (max 500 MB)")
-    with open(filepath, "wb") as f:
-        f.write(content)
+    await _save_upload_file(file, filepath)
 
     # libsndfile (soundfile) supports wav/flac/ogg natively but NOT the
     # compressed formats users commonly have (mp3, m4a, aac). Downstream code
@@ -33800,10 +33791,6 @@ async def upload_image(request: Request, file: UploadFile = File(...), reuse_ide
     audio/video also flow through here when the frontend doesn't hit the
     dedicated /api/v1/upload-audio endpoint. Compressed audio formats get
     transcoded to wav so downstream libsndfile callers work."""
-    cl = request.headers.get("content-length")
-    if cl and cl.isdigit() and int(cl) > MAX_IMAGE_UPLOAD_BYTES:
-        raise HTTPException(status_code=413, detail="File too large (max 500 MB)")
-
     upload_dir = os.path.join(os.getcwd(), "uploads")
     os.makedirs(upload_dir, exist_ok=True)
 
@@ -33811,9 +33798,6 @@ async def upload_image(request: Request, file: UploadFile = File(...), reuse_ide
     unique_name = f"{uuid.uuid4().hex[:8]}{ext}"
     filepath = os.path.join(upload_dir, unique_name)
 
-    content = await file.read()
-    if len(content) > MAX_IMAGE_UPLOAD_BYTES:
-        raise HTTPException(status_code=413, detail="File too large (max 500 MB)")
     if reuse_identical:
         from services.upload_identity import publish_identical_upload
 
@@ -33822,6 +33806,8 @@ async def upload_image(request: Request, file: UploadFile = File(...), reuse_ide
             (_ffmpeg.input(source_path).output(wav_path, acodec="pcm_s16le")
              .overwrite_output().run(quiet=True))
 
+        # Deduplication hashes the exact bytes; it is used for small assets.
+        content = await file.read()
         try:
             unique_name, filepath = publish_identical_upload(
                 content, ext, upload_dir, transcode_to_wav=_transcode_identical,
@@ -33829,8 +33815,7 @@ async def upload_image(request: Request, file: UploadFile = File(...), reuse_ide
         except Exception as err:
             raise HTTPException(status_code=400, detail=f"Upload processing failed: {err}") from err
     else:
-        with open(filepath, "wb") as f:
-            f.write(content)
+        await _save_upload_file(file, filepath)
 
     # libsndfile-incompatible audio → transcode to wav so slice_audio_window
     # and friends can read it without a downstream crash. Mirrors the logic

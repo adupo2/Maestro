@@ -83,23 +83,45 @@ class UploadRouteTests(unittest.TestCase):
         tree = ast.parse(launch.read_text(encoding="utf-8"))
         route = next(node for node in tree.body if isinstance(node, ast.AsyncFunctionDef)
                      and node.name == "upload_image")
+        saver = next(node for node in tree.body if isinstance(node, ast.AsyncFunctionDef)
+                     and node.name == "_save_upload_file")
         route.decorator_list = []
         namespace = {
             "Request": object, "UploadFile": object, "File": lambda *a, **k: None,
-            "HTTPException": FakeHTTPException, "MAX_IMAGE_UPLOAD_BYTES": 500 * 1024 * 1024,
-            "os": os, "uuid": __import__("uuid"),
+            "HTTPException": FakeHTTPException, "os": os, "uuid": __import__("uuid"),
+            # Small chunks so a test file spans several of them.
+            "_UPLOAD_COPY_CHUNK_BYTES": 4,
         }
-        exec(compile(ast.Module(body=[route], type_ignores=[]), str(launch), "exec"), namespace)
+        exec(compile(ast.Module(body=[saver, route], type_ignores=[]), str(launch), "exec"), namespace)
         cls.route = staticmethod(namespace["upload_image"])
 
     @staticmethod
-    def request():
-        return SimpleNamespace(headers={})
+    def request(headers=None):
+        return SimpleNamespace(headers=headers or {})
 
     @staticmethod
     def upload(name, content):
-        async def read(): return content
-        return SimpleNamespace(filename=name, read=read)
+        position = 0
+
+        async def read(size=-1):
+            nonlocal position
+            end = len(content) if size is None or size < 0 else position + size
+            chunk = content[position:end]
+            position += len(chunk)
+            return chunk
+
+        async def seek(offset):
+            nonlocal position
+            position = offset
+
+        return SimpleNamespace(filename=name, read=read, seek=seek)
+
+    def test_large_uploads_are_streamed_without_a_size_cap(self):
+        content = bytes(range(256)) * 3 + b"tail"
+        huge = {"content-length": str(10 * 1024 ** 3)}
+        with tempfile.TemporaryDirectory() as root, patch.object(os, "getcwd", return_value=root):
+            result = asyncio.run(self.route(self.request(huge), self.upload("long.mp4", content), False))
+            self.assertEqual(Path(result["path"]).read_bytes(), content)
 
     def test_route_wires_opt_in_metadata_and_preserves_default(self):
         with tempfile.TemporaryDirectory() as root, patch.object(os, "getcwd", return_value=root):
