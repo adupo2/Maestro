@@ -15270,7 +15270,7 @@ export const useStore = create<AppState>((set, get) => ({
     newParams.bfs_swap_turbo = p.bfs_swap_turbo === true ? true : undefined
     newParams.bfs_swap_strength = p.bfs_swap_strength != null && Number.isFinite(Number(p.bfs_swap_strength))
       ? Number(p.bfs_swap_strength) : undefined
-    newParams.bfs_window_frames = [124, 175, 243].includes(Number(p.bfs_window_frames))
+    newParams.bfs_window_frames = [90, 124, 175, 243].includes(Number(p.bfs_window_frames))
       ? Number(p.bfs_window_frames) : undefined
     newParams.bfs_boundary_anchor = p.bfs_boundary_anchor === false ? false : undefined
     newParams.frames_positions = (p.frames_positions as string) || ''

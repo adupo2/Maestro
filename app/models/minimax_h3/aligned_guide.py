@@ -64,7 +64,14 @@ def aligned_guide_visual_condition(
         # WGP aligns the internal H3 denoise grid upward to 17*n+5 while it
         # keeps the published source duration exact. Pad only that grid tail;
         # all real source frames stay at their original indices.
-        if (
+        # A continuation pass at the end of a shot can also outrun the
+        # source: WGP raises a short tail to the BFS minimum pass length and
+        # trims every frame past the source end from the joined output,
+        # which are exactly the padded positions. Only that case may pad more.
+        from .viggle_remake import MIN_FRAMES
+
+        minimum_tail = start > 0 and start + count == MIN_FRAMES
+        if not minimum_tail and (
             missing > MINIMAX_H3_FRAMES_PER_CHUNK - 1
             or align_num_frames(available) != count
         ):

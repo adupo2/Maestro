@@ -15,7 +15,8 @@ const DEFAULT_TRIM_END = MAX_TRIM_DURATION
 // Mirrors BFS_WINDOW_CHOICES in app/models/minimax_h3/viggle_remake.py.
 const BFS_WINDOW_OPTIONS = [
   { frames: 0, label: 'Longest passes, ~14 s (best continuity)' },
-  { frames: 124, label: 'Passes of up to ~5 s (fastest)' },
+  { frames: 90, label: 'Shortest passes, ~3.75 s (H3 minimum)' },
+  { frames: 124, label: 'Passes of up to ~5 s' },
   { frames: 175, label: 'Passes of up to ~7 s' },
   { frames: 243, label: 'Passes of up to ~10 s' },
 ]

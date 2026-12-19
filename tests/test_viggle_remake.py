@@ -109,40 +109,50 @@ class ViggleRemakeTests(unittest.TestCase):
         self.assertNotIn("viggle_character", observed)
         self.assertEqual(body["_viggle_frame_seconds"], 9.0)
 
-    def test_bfs_windows_are_balanced_native_passes(self):
+    def test_bfs_passes_always_fit_h3_and_respect_the_requested_length(self):
+        import torch
+        from models.minimax_h3.aligned_guide import aligned_guide_visual_condition
+
         overlap = viggle_remake.BFS_WINDOW_OVERLAP
-
-        def on_lattice(frames):
-            return frames >= 5 and (frames - 5) % 17 == 0
-
-        # 0 = the longest native passes; shots run well past one pass.
-        for requested in (0, 124, 175, 243):
+        self.assertIn(viggle_remake.MIN_FRAMES, viggle_remake.BFS_WINDOW_CHOICES)
+        for requested in viggle_remake.BFS_WINDOW_CHOICES:
             longest = requested or viggle_remake.MAX_FRAMES
-            for total in range(viggle_remake.MIN_FRAMES, 4 * viggle_remake.MAX_FRAMES):
+            for total in range(viggle_remake.MIN_FRAMES, 1500):
                 window = viggle_remake.bfs_window_size(total, requested)
                 if total <= longest:
                     self.assertEqual(window, viggle_remake.MAX_FRAMES)
                     continue
-                self.assertTrue(on_lattice(window), (total, requested, window))
-                self.assertLessEqual(window, longest)
-                self.assertGreaterEqual(window, viggle_remake.MIN_FRAMES)
-                # Mirror WGP: later passes cover what remains plus the overlap,
-                # aligned up to H3's lattice and capped at the window.
-                passes = [window]
-                covered = window
-                while covered < total:
-                    native = min(window, viggle_remake._h3_lattice_up(total - covered + overlap))
-                    passes.append(native)
-                    covered += native - overlap
-                for native in passes[1:]:
-                    # History is 17 frames; the target must stay on the lattice.
-                    self.assertTrue(on_lattice(native - (overlap - 1)), (total, requested, passes))
-                    self.assertGreater(native, overlap)
+                self.assertEqual((window - 5) % 17, 0, (total, requested, window))
+                self.assertTrue(viggle_remake.MIN_FRAMES <= window <= longest, (total, requested, window))
+                plan = viggle_remake.bfs_pass_plan(total, window)
+                # Every pass, the minimum-size last one included, builds a
+                # guide for its whole H3 target grid (the old planner left
+                # some tails "materially shorter" than the grid).
+                for index, (length, source) in enumerate(plan):
+                    history = 0 if index == 0 else overlap - 1
+                    condition = aligned_guide_visual_condition(
+                        torch.zeros(3, source, 2, 2), history, length - history, 2, 2,
+                    )
+                    self.assertEqual(condition["source"].shape[1], length - history)
+                # Trimming the padded tail leaves exactly the source length.
+                kept = plan[0][1] + sum(source - overlap for _, source in plan[1:])
+                self.assertEqual(kept, total, (total, requested, plan))
 
         self.assertEqual(viggle_remake.bfs_window_size(345, 124), 107)
+        self.assertEqual(viggle_remake.bfs_window_size(345, viggle_remake.MIN_FRAMES), viggle_remake.MIN_FRAMES)
         self.assertEqual(viggle_remake.bfs_window_size(345, 0), viggle_remake.MAX_FRAMES)
         # A minute at 24 fps: five balanced native passes, not one huge one.
         self.assertEqual(viggle_remake.bfs_window_size(1440, 0), 311)
+
+    def test_only_a_final_continuation_may_outrun_the_source(self):
+        import torch
+        from models.minimax_h3.aligned_guide import aligned_guide_visual_condition
+
+        # A first pass must have its source; padding there would freeze motion.
+        with self.assertRaisesRegex(ValueError, "materially shorter"):
+            aligned_guide_visual_condition(torch.zeros(3, 40, 2, 2), 0, 90, 2, 2)
+        tail = aligned_guide_visual_condition(torch.zeros(3, 40, 2, 2), 17, 73, 2, 2)
+        self.assertEqual(tail["source"].shape[1], 73)
 
     def test_bfs_prompt_keeps_source_accessories_off_the_character(self):
         # Every pass reads the same prompt while it sees the source subject

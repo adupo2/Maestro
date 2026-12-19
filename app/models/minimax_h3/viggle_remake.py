@@ -149,9 +149,11 @@ def model_definition(base, mode):
 # guide dictates motion frame by frame, passes stay in step with the source.
 BFS_WINDOW_OVERLAP = 18
 # 0 = the longest native passes (one pass up to MAX_FRAMES); otherwise the
-# longest pass in frames (~5.2 s, ~7.3 s, ~10.1 s at 24 fps, all on H3's
-# 17*n+5 frame lattice).
-BFS_WINDOW_CHOICES = (0, 124, 175, 243)
+# longest pass in frames (~3.75 s, the shortest H3 allows, then ~5.2 s,
+# ~7.3 s and ~10.1 s at 24 fps, all on H3's 17*n+5 frame lattice).
+BFS_WINDOW_CHOICES = (0, MIN_FRAMES, 124, 175, 243)
+# H3 pads a pass's target grid with at most this many repeated guide frames.
+_BFS_GUIDE_PAD_MAX = 16
 
 
 def _h3_lattice_up(frames):
@@ -171,22 +173,69 @@ def bfs_window_choice(value):
     return choice
 
 
+def bfs_pass_plan(total_frames, window):
+    """Mirror WGP's passes for a ``total_frames`` BFS shot split by ``window``.
+
+    Returns ``(pass_length, source_frames)`` per pass. WGP sizes a
+    continuation as the remaining frames plus the overlap, aligned up to
+    H3's lattice and never below ``MIN_FRAMES``; ``source_frames`` is how
+    much of the source is actually left to guide it.
+    """
+    total_frames, window = int(total_frames), int(window)
+    if total_frames <= window:
+        return [(_h3_lattice_up(total_frames), total_frames)]
+    passes = [(window, window)]
+    generated = window
+    while generated < total_frames:
+        with_context = total_frames - generated + BFS_WINDOW_OVERLAP
+        length = min(window, max(MIN_FRAMES, _h3_lattice_up(with_context)))
+        passes.append((length, min(length, with_context)))
+        generated += length - BFS_WINDOW_OVERLAP
+    return passes
+
+
+def _bfs_pass_fits(length, source_frames, history):
+    """Whether the source covers a pass's H3 target grid (see aligned_guide)."""
+    target = length - history
+    # One frame of slack: resampling to 24 fps can leave a frame fewer.
+    for available in (source_frames - history, source_frames - history - 1):
+        if available < 1 or target - available > _BFS_GUIDE_PAD_MAX:
+            return False
+        if _h3_lattice_up(available) != target:
+            return False
+    return True
+
+
+def bfs_plan_fits(plan):
+    history = BFS_WINDOW_OVERLAP - 1
+    first_length, first_source = plan[0]
+    return _bfs_pass_fits(first_length, first_source, 0) and all(
+        _bfs_pass_fits(length, source, history) for length, source in plan[1:]
+    )
+
+
 def bfs_window_size(total_frames, requested):
     """Return the native pass length for a BFS shot of ``total_frames``.
 
-    Splits into the fewest passes no longer than ``requested`` (``0``: the
-    native ``MAX_FRAMES``) and balances them, so the final continuation pass
-    is not a sliver. Returns ``MAX_FRAMES`` (a single pass) when the shot
-    already fits in one requested pass.
+    Uses the fewest passes no longer than ``requested`` (``0``: the native
+    ``MAX_FRAMES``). Among those, prefers a split whose last pass still has
+    source frames for its whole grid (H3 never runs a pass below
+    ``MIN_FRAMES``; a shorter tail is padded and trimmed, costing extra
+    frames), then the most balanced one, so no pass is a sliver. Returns
+    ``MAX_FRAMES`` (a single pass) when the shot fits in one pass.
     """
-    requested = bfs_window_choice(requested) or MAX_FRAMES
+    longest = bfs_window_choice(requested) or MAX_FRAMES
     total_frames = int(total_frames)
-    if total_frames <= requested:
+    if total_frames <= longest:
         return MAX_FRAMES
-    step = requested - BFS_WINDOW_OVERLAP
-    count = math.ceil((total_frames - BFS_WINDOW_OVERLAP) / step)
-    balanced = math.ceil((total_frames + BFS_WINDOW_OVERLAP * (count - 1)) / count)
-    return min(requested, max(MIN_FRAMES, _h3_lattice_up(balanced)))
+
+    def rank(window):
+        plan = bfs_pass_plan(total_frames, window)
+        new_frames = [plan[0][0]] + [length - BFS_WINDOW_OVERLAP for length, _ in plan[1:-1]]
+        new_frames.append(total_frames - sum(new_frames))
+        return (len(plan), not bfs_plan_fits(plan), -min(new_frames))
+
+    return min(range(MIN_FRAMES, longest + 1, 17), key=rank)
 
 
 def validate_remake_inputs(inputs, *, aligned_guide=False):
@@ -496,7 +545,7 @@ def prepare_remake_media(inputs, mode, *, resolve_media, aborted, update, aligne
             "sliding_window_memory_override": True,
         })
         if windowed:
-            passes = 1 + math.ceil((count_frames - window) / (window - BFS_WINDOW_OVERLAP))
+            passes = len(bfs_pass_plan(count_frames, window))
             update(f"BFS: {count_frames} frames in about {passes} passes of up to {window} frames.")
     with prepare_control_media(settings, resolve_media=resolve_media, aborted=aborted, update=update) as prepared:
         yield {**settings, **prepared}
