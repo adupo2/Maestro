@@ -8,7 +8,11 @@ from pathlib import Path
 
 
 MIN_FRAMES = 90
+# The longest single H3 pass. Frame-based Remake recipes are one pass, so this
+# is also their shot limit; BFS Aligned Swap continues past it in passes.
 MAX_FRAMES = 345
+# BFS shots have the same one-hour bound as Viggle Animate's control video.
+BFS_MAX_FRAMES = 24 * 3600
 FPS = 24
 STEPS = 6
 ALIGNED_GUIDE_LORA_FILE = "minimax_h3_character_swap_v1.1_ref2va_fro.safetensors"
@@ -141,8 +145,9 @@ def model_definition(base, mode):
 # history frames plus the regenerated boundary frame. Because the aligned
 # guide dictates motion frame by frame, passes stay in step with the source.
 BFS_WINDOW_OVERLAP = 18
-# 0 = one pass for the whole shot; otherwise the longest pass in frames
-# (~5.2 s, ~7.3 s, ~10.1 s at 24 fps, all on H3's 17*n+5 frame lattice).
+# 0 = the longest native passes (one pass up to MAX_FRAMES); otherwise the
+# longest pass in frames (~5.2 s, ~7.3 s, ~10.1 s at 24 fps, all on H3's
+# 17*n+5 frame lattice).
 BFS_WINDOW_CHOICES = (0, 124, 175, 243)
 
 
@@ -151,7 +156,7 @@ def _h3_lattice_up(frames):
 
 
 def bfs_window_choice(value):
-    """Validate the requested BFS pass length (0 means a single pass)."""
+    """Validate the requested BFS pass length (0 means the longest passes)."""
     if value is None or value == "":
         return 0
     try:
@@ -166,14 +171,14 @@ def bfs_window_choice(value):
 def bfs_window_size(total_frames, requested):
     """Return the native pass length for a BFS shot of ``total_frames``.
 
-    Splits into the fewest passes no longer than ``requested`` and balances
-    them, so the final continuation pass is not a sliver. Returns
-    ``MAX_FRAMES`` (a single pass, as before windowing existed) when the
-    shot already fits in one requested pass.
+    Splits into the fewest passes no longer than ``requested`` (``0``: the
+    native ``MAX_FRAMES``) and balances them, so the final continuation pass
+    is not a sliver. Returns ``MAX_FRAMES`` (a single pass) when the shot
+    already fits in one requested pass.
     """
-    requested = bfs_window_choice(requested)
+    requested = bfs_window_choice(requested) or MAX_FRAMES
     total_frames = int(total_frames)
-    if requested == 0 or total_frames <= requested:
+    if total_frames <= requested:
         return MAX_FRAMES
     step = requested - BFS_WINDOW_OVERLAP
     count = math.ceil((total_frames - BFS_WINDOW_OVERLAP) / step)
@@ -435,7 +440,11 @@ def prepare_remake_media(inputs, mode, *, resolve_media, aborted, update, aligne
     if not 0 <= start < end <= duration:
         raise ValueError("The Remake range must be inside the source video.")
     count_frames = math.floor((end - start) * FPS + 1e-6)
-    if not MIN_FRAMES <= count_frames <= MAX_FRAMES:
+    if count_frames < MIN_FRAMES:
+        raise ValueError("Choose a Remake range of at least 3.75 seconds.")
+    if aligned_guide and count_frames > BFS_MAX_FRAMES:
+        raise ValueError("Choose a BFS range of at most one hour.")
+    if not aligned_guide and count_frames > MAX_FRAMES:
         raise ValueError("Choose a single shot from 3.75 to 14.37 seconds.")
     if any(not start <= time < end for time in times):
         raise ValueError("Every edited frame must fall inside the Remake range.")

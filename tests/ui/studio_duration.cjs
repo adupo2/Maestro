@@ -661,13 +661,22 @@ const playwright = require(process.env.MAESTRO_PLAYWRIGHT ||
       const missing = window.remakeInputError(window.store.getState());
       window.store.getState().setParam('image_refs', ['/uploads/one.png']);
       const ready = window.remakeInputError(window.store.getState());
+      // BFS continues in passes past one 14.4 s pass; frame-based Remake cannot.
+      const before = window.store.getState();
+      window.store.setState({ editVideoDuration: 30, params: { ...before.params, viggle_trim_end: 25 } });
+      const longBfs = window.remakeInputError(window.store.getState());
+      window.store.setState({ params: { ...window.store.getState().params, model_type: 'viggle_remake_swap',
+        prompt: 'Swap the actor', viggle_remake_frame_times: [1] } });
+      const longFrameBased = window.remakeInputError(window.store.getState());
+      window.store.setState({ editVideoDuration: before.editVideoDuration, params: before.params });
       const recast = window.getModelsForFamily('minimax_h3', [modelDef], 'avatar', 'recast').length;
       const edit = window.getModelsForFamily('minimax_h3', [modelDef], 'avatar', 'edit_anything').length;
       await window.store.getState().startGeneration();
       window.mountAlignedRemake();
-      return { missing, ready, recast, edit };
+      return { missing, ready, longBfs, longFrameBased, recast, edit };
     });
-    assert.deepEqual(alignedResult, {missing: 'Choose one replacement character image.', ready: null, recast: 1, edit: 0});
+    assert.deepEqual(alignedResult, {missing: 'Choose one replacement character image.', ready: null, longBfs: null,
+      longFrameBased: 'This Remake recipe generates up to 14.4 seconds. Shorten the source range.', recast: 1, edit: 0});
     assert.ok(submitted, 'Aligned swap submits with one identity image and a blank prompt');
     assert.equal(submitted.model_type, 'viggle_remake_swap_aligned');
     assert.equal(submitted.video_prompt_type, 'IVU2');

@@ -1,6 +1,7 @@
 import { webMediaSource, type WebMediaAsset } from '../api/webMedia'
 import { galleryOutput, galleryOutputIsOlder, outputIdentity } from '../lib/galleryIdentity'
 import { announceMaestroEvent } from '../lib/notifications'
+import { remakeMaxSpan } from '../lib/remakeTrim'
 import { create } from 'zustand'
 import {
   defaultVisibilityForScope, defaultVisibilityOverrides,
@@ -1267,10 +1268,15 @@ export function studioRemakeInputError(state: Pick<AppState, 'params' | 'generat
   const start = Number(params.viggle_trim_start ?? 0)
   const end = Number(params.viggle_trim_end ?? (345 / 24))
   if (!Number.isFinite(start) || !Number.isFinite(end) || start < 0
-    // The 14.375 s limit is on the span, which may sit anywhere in the source.
-    || end - start < 3.75 || end - start > 345 / 24 + 0.000001
-    || end > state.editVideoDuration + 0.000001) {
+    || end - start < 3.75 || end > state.editVideoDuration + 0.000001) {
     return 'Choose a valid source range.'
+  }
+  // The limit is on the span, which may sit anywhere in the source. BFS
+  // continues in passes; the frame-based recipes are one native H3 pass.
+  if (end - start > remakeMaxSpan(aligned) + 0.000001) {
+    return aligned
+      ? 'Choose a source range of at most one hour.'
+      : 'This Remake recipe generates up to 14.4 seconds. Shorten the source range.'
   }
   if (!aligned) {
     const times = Array.isArray(params.viggle_remake_frame_times) ? params.viggle_remake_frame_times : []

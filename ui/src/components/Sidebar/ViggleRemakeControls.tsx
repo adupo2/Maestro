@@ -7,14 +7,14 @@ import { VideoTimelineSelector } from '../shared/VideoTimelineSelector'
 import { GalleryInput } from '../shared/GalleryInput'
 import { MediaUrlImportButton } from '../shared/MediaUrlImportButton'
 import * as api from '../../api/client'
-import { clampTrimRange, MAX_TRIM_DURATION, MIN_TRIM_DURATION, type TrimEdit } from '../../lib/remakeTrim'
+import { clampTrimRange, MAX_TRIM_DURATION, MIN_TRIM_DURATION, remakeMaxSpan, type TrimEdit } from '../../lib/remakeTrim'
 
 const MAX_FRAMES = 4
 const DEFAULT_TRIM_START = 0
 const DEFAULT_TRIM_END = MAX_TRIM_DURATION
 // Mirrors BFS_WINDOW_CHOICES in app/models/minimax_h3/viggle_remake.py.
 const BFS_WINDOW_OPTIONS = [
-  { frames: 0, label: 'Single pass (best continuity)' },
+  { frames: 0, label: 'Longest passes, ~14 s (best continuity)' },
   { frames: 124, label: 'Passes of up to ~5 s (fastest)' },
   { frames: 175, label: 'Passes of up to ~7 s' },
   { frames: 243, label: 'Passes of up to ~10 s' },
@@ -73,6 +73,7 @@ export function ViggleRemakeControls({ aligned = false }: { aligned?: boolean })
   const [frameEditError, setFrameEditError] = useState('')
   const [framePreviewUrls, setFramePreviewUrls] = useState<Record<string, string>>({})
   const frameLimit = aligned ? 1 : MAX_FRAMES
+  const maxSpan = remakeMaxSpan(aligned)
   const sourceFileRef = useRef<HTMLInputElement>(null)
   const frameFileRef = useRef<HTMLInputElement>(null)
 
@@ -167,7 +168,7 @@ export function ViggleRemakeControls({ aligned = false }: { aligned?: boolean })
 
   const handleTrimChange = useCallback((start: number, end: number, moved: TrimEdit) => {
     if (!Number.isFinite(start) || !Number.isFinite(end)) return
-    const { start: safeStart, end: safeEnd } = clampTrimRange(start, end, duration, moved)
+    const { start: safeStart, end: safeEnd } = clampTrimRange(start, end, duration, moved, maxSpan)
     setParam('viggle_trim_start', safeStart)
     setParam('viggle_trim_end', safeEnd)
     setSelectedFrameTime(current => Math.max(safeStart, Math.min(safeEnd - 1 / 24, current)))
@@ -175,7 +176,7 @@ export function ViggleRemakeControls({ aligned = false }: { aligned?: boolean })
     const framePaths = frames.map(frame => frame.path)
     const nextTimes = frames.map(frame => Math.max(safeStart, Math.min(safeEnd - 1 / 24, frame.time)))
     writeFrames(framePaths, nextTimes)
-  }, [duration, frames, setParam, writeFrames])
+  }, [duration, frames, maxSpan, setParam, writeFrames])
 
   const handleFrameTime = (index: number, value: number) => {
     if (!Number.isFinite(value)) return
@@ -308,6 +309,7 @@ export function ViggleRemakeControls({ aligned = false }: { aligned?: boolean })
                     Number.isFinite(savedEnd) ? savedEnd : fallback.end,
                     metadataDuration,
                     'restore',
+                    maxSpan,
                   )
                   setParam('viggle_trim_start', start)
                   setParam('viggle_trim_end', end)
@@ -483,8 +485,10 @@ export function ViggleRemakeControls({ aligned = false }: { aligned?: boolean })
         const windowFrames = BFS_WINDOW_OPTIONS.some(option => option.frames === Number(params.bfs_window_frames))
           ? Number(params.bfs_window_frames) : 0
         const spanFrames = Math.floor((trimEnd - trimStart) * 24 + 1e-6)
-        const passes = windowFrames > 0 && spanFrames > windowFrames
-          ? Math.ceil((spanFrames - 18) / (windowFrames - 18)) : 1
+        // 0 runs the longest native passes (345 frames, one up to ~14.4 s).
+        const passFrames = windowFrames || 345
+        const passes = spanFrames > passFrames
+          ? Math.ceil((spanFrames - 18) / (passFrames - 18)) : 1
         return (
           <div className="space-y-1.5 rounded-lg border border-border p-2.5">
             <label htmlFor="bfs-window-frames" className="block text-[11px] text-text-primary">Generation passes</label>

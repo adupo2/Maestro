@@ -28,8 +28,10 @@ const MIN_SPAN = 3.75;
       function App() {
         const [range, setRange] = React.useState({start: 0, end: ${MAX_SPAN}});
         const [playhead, setPlayhead] = React.useState(2);
+        const [maxSpan, setMaxSpan] = React.useState(undefined);
+        window.setMaxSpan = setMaxSpan;
         const edit = (start, end, mode) => {
-          const next = clampTrimRange(start, end, ${DURATION}, mode);
+          const next = clampTrimRange(start, end, ${DURATION}, mode, maxSpan);
           setRange(next);
           setPlayhead(current => Math.max(next.start, Math.min(next.end - 1 / 24, current)));
         };
@@ -132,8 +134,17 @@ const MIN_SPAN = 3.75;
     assert.deepEqual(after.range, before.range, 'A click does not move the range');
     near(after.playhead, target, 'A click inside the selection sets the playhead');
 
+    // BFS (multi-pass) spans are not held to one 14.4 s pass.
+    await page.evaluate(() => window.setMaxSpan(3600));
+    const bfsStart = (await state()).range.start;
+    await press(page.getByRole('slider', {name: 'Trim start', exact: true}));
+    await page.mouse.move(x(1), y, {steps: 8}); await page.mouse.up();
+    ({range} = await state());
+    assert.ok(range.end - range.start > 25, `BFS range spans past one pass: ${range.start}-${range.end} (from ${bfsStart})`);
+    near(range.end, DURATION, 'End stays put while the BFS start moves', 0.001);
+
     assert.deepEqual(errors, []);
-    console.log('Remake trim: span-limited edges, range move, edge previews and playhead click passed');
+    console.log('Remake trim: span-limited edges, range move, edge previews, playhead click and long BFS spans passed');
   } finally {
     await browser?.close();
     fs.rmSync(temporary, {recursive: true, force: true});

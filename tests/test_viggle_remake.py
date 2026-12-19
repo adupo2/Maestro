@@ -115,14 +115,16 @@ class ViggleRemakeTests(unittest.TestCase):
         def on_lattice(frames):
             return frames >= 5 and (frames - 5) % 17 == 0
 
-        for requested in (124, 175, 243):
-            for total in range(viggle_remake.MIN_FRAMES, viggle_remake.MAX_FRAMES + 1):
+        # 0 = the longest native passes; shots run well past one pass.
+        for requested in (0, 124, 175, 243):
+            longest = requested or viggle_remake.MAX_FRAMES
+            for total in range(viggle_remake.MIN_FRAMES, 4 * viggle_remake.MAX_FRAMES):
                 window = viggle_remake.bfs_window_size(total, requested)
-                if total <= requested:
+                if total <= longest:
                     self.assertEqual(window, viggle_remake.MAX_FRAMES)
                     continue
                 self.assertTrue(on_lattice(window), (total, requested, window))
-                self.assertLessEqual(window, requested)
+                self.assertLessEqual(window, longest)
                 self.assertGreaterEqual(window, viggle_remake.MIN_FRAMES)
                 # Mirror WGP: later passes cover what remains plus the overlap,
                 # aligned up to H3's lattice and capped at the window.
@@ -139,6 +141,8 @@ class ViggleRemakeTests(unittest.TestCase):
 
         self.assertEqual(viggle_remake.bfs_window_size(345, 124), 107)
         self.assertEqual(viggle_remake.bfs_window_size(345, 0), viggle_remake.MAX_FRAMES)
+        # A minute at 24 fps: five balanced native passes, not one huge one.
+        self.assertEqual(viggle_remake.bfs_window_size(1440, 0), 311)
 
     def test_only_bfs_declares_video_continuation(self):
         base = {"fps": 24, "sliding_window_defaults": {}}
@@ -154,14 +158,16 @@ class ViggleRemakeTests(unittest.TestCase):
                 viggle_remake.bfs_window_choice(invalid)
 
     def test_aligned_swap_preparation_applies_window_choice(self):
-        def prepared_settings(window_frames):
+        def prepared_settings(window_frames, end=345 / 24, aligned=True):
             body = {
                 "video_guide": "source.mp4",
                 "image_refs": ["identity.png"],
                 "viggle_trim_start": 0.0,
-                "viggle_trim_end": 345 / 24,
+                "viggle_trim_end": end,
                 "bfs_window_frames": window_frames,
             }
+            if not aligned:
+                body["viggle_remake_frame_times"] = [1.0]
             observed = {}
 
             @contextmanager
@@ -171,7 +177,7 @@ class ViggleRemakeTests(unittest.TestCase):
 
             with patch(
                 "services.viggle_media.probe_control_video",
-                return_value={"duration_seconds": 20.0},
+                return_value={"duration_seconds": 90.0},
             ), patch(
                 "services.viggle_media.prepare_control_media",
                 side_effect=prepare,
@@ -182,7 +188,7 @@ class ViggleRemakeTests(unittest.TestCase):
                 with viggle_remake.prepare_remake_media(
                     body, "swap", resolve_media=lambda path: path,
                     aborted=lambda: False, update=lambda _message: None,
-                    aligned_guide=True,
+                    aligned_guide=aligned,
                 ):
                     pass
             return observed
@@ -196,6 +202,18 @@ class ViggleRemakeTests(unittest.TestCase):
         single = prepared_settings(0)
         self.assertEqual(single["sliding_window_size"], viggle_remake.MAX_FRAMES)
         self.assertEqual(single["sliding_window_overlap"], 17)
+
+        # BFS is no longer bound to one 14.37 s pass.
+        minute = prepared_settings(0, end=60.0)
+        self.assertEqual(minute["video_length"], 1440)
+        self.assertEqual(minute["sliding_window_size"], 311)
+        self.assertEqual(minute["sliding_window_overlap"], viggle_remake.BFS_WINDOW_OVERLAP)
+        short_passes = prepared_settings(124, end=60.0)
+        self.assertLessEqual(short_passes["sliding_window_size"], 124)
+
+        # Frame-based Remake recipes stay a single native pass.
+        with self.assertRaisesRegex(ValueError, "3.75 to 14.37"):
+            prepared_settings(0, end=20.0, aligned=False)
 
     def test_frame_timestamps_must_be_strictly_ordered(self):
         with self.assertRaisesRegex(ValueError, "strictly increasing"):
