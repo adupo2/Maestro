@@ -446,6 +446,30 @@ export function ViggleRemakeControls({ aligned = false }: { aligned?: boolean })
       </div>
 
       {aligned && (
+        <div role="radiogroup" aria-label="Clothing" className="space-y-1.5 rounded-lg border border-border p-2.5">
+          <span className="block text-[11px] text-text-primary">Clothing</span>
+          <div className="grid grid-cols-2 gap-1.5">
+            {([['reference', 'From reference image'], ['source', 'From source video']] as const).map(([value, label]) => {
+              const selected = (params.bfs_clothing === 'source' ? 'source' : 'reference') === value
+              return (
+                <label key={value} className={`flex cursor-pointer items-center gap-1.5 rounded-md border px-2 py-1.5 text-[10px] ${selected
+                  ? 'border-accent-blue text-text-primary' : 'border-border text-text-muted hover:text-text-primary'}`}>
+                  <input type="radio" name="bfs-clothing" value={value} checked={selected}
+                    onChange={() => setParam('bfs_clothing', value === 'source' ? 'source' : undefined)} />
+                  {label}
+                </label>
+              )
+            })}
+          </div>
+          <p className="text-[10px] leading-snug text-text-muted">
+            {params.bfs_clothing === 'source'
+              ? 'The character keeps their own face, hair and body, and wears the outfit and accessories of the person in the video.'
+              : 'The character wears the outfit and accessories shown in the reference image.'}
+          </p>
+        </div>
+      )}
+
+      {aligned && (
         <label className="flex cursor-pointer items-start gap-2 rounded-lg border border-border p-2.5">
           <input type="checkbox" className="mt-0.5" checked={params.bfs_swap_turbo === true}
             aria-label="Turbo mode, 8 steps"

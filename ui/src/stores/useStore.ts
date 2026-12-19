@@ -8935,6 +8935,7 @@ export const useStore = create<AppState>((set, get) => ({
         if (!state.params.bfs_window_frames) delete params.bfs_window_frames
         params.bfs_boundary_anchor = state.params.bfs_boundary_anchor !== false
         params.bfs_color_match = state.params.bfs_color_match !== false
+        params.bfs_clothing = state.params.bfs_clothing === 'source' ? 'source' : 'reference'
       } else {
         params.viggle_remake_frame_times = [...(state.params.viggle_remake_frame_times || [])]
         delete params.bfs_swap_turbo
@@ -8942,6 +8943,7 @@ export const useStore = create<AppState>((set, get) => ({
         delete params.bfs_window_frames
         delete params.bfs_boundary_anchor
         delete params.bfs_color_match
+        delete params.bfs_clothing
       }
       params.viggle_trim_start = state.params.viggle_trim_start ?? 0
       params.viggle_trim_end = state.params.viggle_trim_end ?? (345 / 24)
@@ -8958,6 +8960,7 @@ export const useStore = create<AppState>((set, get) => ({
       delete params.bfs_window_frames
       delete params.bfs_boundary_anchor
       delete params.bfs_color_match
+      delete params.bfs_clothing
     }
     // Generate and Add to Queue consume the text/plan already visible in Studio.
     // Older saved Auto/Creative settings must not schedule an unseen LLM pass.
@@ -15277,6 +15280,7 @@ export const useStore = create<AppState>((set, get) => ({
       ? Number(p.bfs_window_frames) : undefined
     newParams.bfs_boundary_anchor = p.bfs_boundary_anchor === false ? false : undefined
     newParams.bfs_color_match = p.bfs_color_match === false ? false : undefined
+    newParams.bfs_clothing = p.bfs_clothing === 'source' ? 'source' : undefined
     newParams.frames_positions = (p.frames_positions as string) || ''
     newParams.injection_strength = (p.injection_strength as number) ?? undefined
     newParams.remove_background_images_ref = (p.remove_background_images_ref as number) ?? 0

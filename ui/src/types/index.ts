@@ -174,6 +174,8 @@ export interface GenerateParams {
   bfs_boundary_anchor?: boolean
   /** BFS: correct each pinned pass's colour shift against the previous pass (default on). */
   bfs_color_match?: boolean
+  /** BFS: whose outfit the replacement character wears; unset = the reference image's. */
+  bfs_clothing?: 'reference' | 'source'
   frames_positions?: string
   injection_strength?: number
   settings_version?: number

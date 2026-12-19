@@ -683,6 +683,12 @@ const playwright = require(process.env.MAESTRO_PLAYWRIGHT ||
     assert.equal(submitted.audio_prompt_type, 'K');
     assert.equal(submitted.bfs_boundary_anchor, true, 'BFS pins each pass to the previous frame by default');
     assert.equal(submitted.bfs_color_match, true, 'BFS matches pass colours by default');
+    assert.equal(submitted.bfs_clothing, 'reference', 'BFS dresses the character from the reference by default');
+    const sourceClothing = page.getByRole('radio', {name: 'From source video'});
+    await sourceClothing.check();
+    assert.equal(await page.evaluate(() => window.store.getState().params.bfs_clothing), 'source');
+    await page.getByRole('radio', {name: 'From reference image'}).check();
+    assert.equal(await page.evaluate(() => window.store.getState().params.bfs_clothing), undefined);
     assert.deepEqual(submitted.image_refs, ['/uploads/one.png']);
     assert.equal(submitted.viggle_remake_frame_times, undefined);
     assert.equal(await page.getByText('Replacement character', {exact: true}).count(), 1);

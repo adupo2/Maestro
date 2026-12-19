@@ -194,6 +194,29 @@ class ViggleRemakeTests(unittest.TestCase):
         frame_based = viggle_remake._remake_prompt("Swap the actor", "swap", [1.0])
         self.assertNotIn("Accessories and jewelry", frame_based)
 
+    def test_bfs_clothing_choice_selects_the_outfit_owner(self):
+        def prompt(**extra):
+            return viggle_remake._remake_prompt(
+                viggle_remake.ALIGNED_GUIDE_DEFAULT_PROMPT, "swap", [], aligned_guide=True, **extra)
+
+        self.assertEqual(prompt(), prompt(clothing="reference"))
+        self.assertIn("body shape, and clothing from <Picture 1> stable", prompt())
+        source = prompt(clothing="source")
+        self.assertTrue(source.startswith("body_swap: subject_definitions:"))
+        self.assertIn("accessories, and jewelry come only from the guide subject", source)
+        self.assertIn("The outfit shown in <Picture 1> is not carried over", source)
+        self.assertIn("face, hair, skin, and body shape from <Picture 1> stable", source)
+        # No leftover reference-outfit rule may contradict the choice.
+        self.assertNotIn("and clothing from <Picture 1>", source)
+        self.assertNotIn("Accessories and jewelry come only from <Picture 1>", source)
+
+        for value, expected in ((None, "reference"), ("reference", "reference"), ("source", "source")):
+            request = {"video_guide": "source.mp4", "image_refs": ["identity.png"], "bfs_clothing": value}
+            viggle_remake.normalize_request(request, aligned_guide=True)
+            self.assertEqual(request["bfs_clothing"], expected)
+        with self.assertRaisesRegex(ValueError, "clothing"):
+            viggle_remake.bfs_clothing_choice("both")
+
     def test_bfs_boundary_anchor_reaches_the_runtime(self):
         base = {"fps": 24, "sliding_window_defaults": {}}
         definition = viggle_remake.model_definition(base, "swap_aligned")

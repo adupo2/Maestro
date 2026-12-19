@@ -25,6 +25,8 @@ ALIGNED_GUIDE_LORA_URL = (
     f"{ALIGNED_GUIDE_LORA_REVISION}/loras/{ALIGNED_GUIDE_LORA_FILE}"
 )
 ALIGNED_GUIDE_DEFAULT_PROMPT = "The replacement character is shown in Picture 1."
+# Outfit worn by the replacement character: Picture 1's, or the source actor's.
+BFS_CLOTHING_CHOICES = ("reference", "source")
 # Optional 8-step Turbo for BFS Aligned Swap: the pinned LightX2V Ref2VA
 # distillation LoRA, stacked with the character-swap adapter.
 ALIGNED_GUIDE_TURBO_PRESET_ID = "lightx2v-ref2va-8step-v1.1-768p"
@@ -369,6 +371,15 @@ def aligned_guide_strength(inputs, turbo):
     return value
 
 
+def bfs_clothing_choice(value):
+    """Whose outfit the replacement character wears; unset keeps the reference's."""
+    if value in (None, ""):
+        return BFS_CLOTHING_CHOICES[0]
+    if value not in BFS_CLOTHING_CHOICES:
+        raise ValueError("BFS Aligned Swap clothing must come from the reference or the source.")
+    return value
+
+
 def normalize_request(inputs, *, aligned_guide=False):
     count = validate_remake_inputs(inputs, aligned_guide=aligned_guide)
     if inputs.get("video_mask") is not None:
@@ -382,6 +393,7 @@ def normalize_request(inputs, *, aligned_guide=False):
         turbo = inputs.get("bfs_swap_turbo") is True
         inputs["bfs_swap_turbo"] = turbo
         inputs["bfs_window_frames"] = bfs_window_choice(inputs.get("bfs_window_frames"))
+        inputs["bfs_clothing"] = bfs_clothing_choice(inputs.get("bfs_clothing"))
         # Pin each continuation pass's first frame to the previous pass's
         # last frame (H3's native boundary anchor). On unless turned off.
         anchor = inputs.get("bfs_boundary_anchor") is not False
@@ -452,7 +464,7 @@ def normalize_request(inputs, *, aligned_guide=False):
     })
 
 
-def _remake_prompt(description, mode, times, *, aligned_guide=False):
+def _remake_prompt(description, mode, times, *, aligned_guide=False, clothing="reference"):
     description = str(description).strip()
     if aligned_guide:
         identity = (
@@ -460,16 +472,31 @@ def _remake_prompt(description, mode, times, *, aligned_guide=False):
             if description == ALIGNED_GUIDE_DEFAULT_PROMPT
             else description or "the character shown in <Picture 1>"
         )
+        if clothing == "source":
+            summary_outfit = " <Subject 1> wears the guide subject's outfit."
+            appearance = (
+                "Keep the identity, face, hair, skin, and body shape from <Picture 1> stable. "
+                "Clothing, footwear, accessories, and jewelry come only from the guide subject: <Subject 1> wears the same garments with the same colors, patterns, and fit at each matching frame. "
+                "The outfit shown in <Picture 1> is not carried over. "
+                "<Subject 1>'s identity stays identical from the first frame to the last, and the outfit changes only where the guide subject's outfit changes.\n\n"
+            )
+        else:
+            summary_outfit = ""
+            appearance = (
+                "Keep the identity, face, hair, skin, body shape, and clothing from <Picture 1> stable. "
+                # Each pass sees the source subject frame by frame; without
+                # this, a later pass can adopt a source accessory the earlier
+                # ones dropped (a necklace appearing mid-shot).
+                "Accessories and jewelry come only from <Picture 1>; anything the guide subject wears that <Picture 1> does not show is not carried over. "
+                "<Subject 1>'s appearance stays identical from the first frame to the last: nothing is added to or removed from <Subject 1> over time.\n\n"
+            )
         return (
             "body_swap: subject_definitions: <Subject 1> is the replacement character shown in <Picture 1>; "
             f"the character identity is {identity}. The aligned guide supplies the source scene and performance frame by frame.\n\n"
-            "summary:\n[video generation + reference] Replace the main guide subject with <Subject 1>, keeping the scene, camera, timing, and performance.\n\n"
-            "detailed_description:\n[Shot 1] <Subject 1> takes the guide subject's place. Preserve the source framing, environment, lighting, body pose, gestures, head motion, gaze, speech, and facial expression at each matching frame. Keep the identity, face, hair, skin, body shape, and clothing from <Picture 1> stable. "
-            # Each pass sees the source subject frame by frame; without this,
-            # a later pass can adopt a source accessory the earlier ones
-            # dropped (a necklace appearing mid-shot).
-            "Accessories and jewelry come only from <Picture 1>; anything the guide subject wears that <Picture 1> does not show is not carried over. "
-            "<Subject 1>'s appearance stays identical from the first frame to the last: nothing is added to or removed from <Subject 1> over time.\n\n"
+            "summary:\n[video generation + reference] Replace the main guide subject with <Subject 1>, keeping the scene, camera, timing, and performance."
+            f"{summary_outfit}\n\n"
+            "detailed_description:\n[Shot 1] <Subject 1> takes the guide subject's place. Preserve the source framing, environment, lighting, body pose, gestures, head motion, gaze, speech, and facial expression at each matching frame. "
+            f"{appearance}"
             "overall_soundscape:\nThe source soundtrack, unchanged.\n\nnon_diegetic_music:\nN/A"
         )
     if description.startswith("subject_definitions:"):
@@ -533,6 +560,7 @@ def prepare_remake_media(inputs, mode, *, resolve_media, aborted, update, aligne
             mode,
             [time - start for time in times],
             aligned_guide=aligned_guide,
+            clothing=settings.get("bfs_clothing", BFS_CLOTHING_CHOICES[0]),
         ),
         "video_prompt_type": "IVU2" if aligned_guide else "IVU",
         "audio_prompt_type": "K" if extract_audio_tracks(str(source), query_only=True) else "",
