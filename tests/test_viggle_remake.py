@@ -144,6 +144,18 @@ class ViggleRemakeTests(unittest.TestCase):
         # A minute at 24 fps: five balanced native passes, not one huge one.
         self.assertEqual(viggle_remake.bfs_window_size(1440, 0), 311)
 
+    def test_bfs_prompt_keeps_source_accessories_off_the_character(self):
+        # Every pass reads the same prompt while it sees the source subject
+        # frame by frame; the accessory rule stops a later pass adopting a
+        # source necklace the earlier passes left out.
+        for description in (viggle_remake.ALIGNED_GUIDE_DEFAULT_PROMPT, "A tall woman in a red coat"):
+            prompt = viggle_remake._remake_prompt(description, "swap", [], aligned_guide=True)
+            self.assertTrue(prompt.startswith("body_swap: subject_definitions:"))
+            self.assertIn("Accessories and jewelry come only from <Picture 1>", prompt)
+            self.assertIn("nothing is added to or removed from <Subject 1> over time", prompt)
+        frame_based = viggle_remake._remake_prompt("Swap the actor", "swap", [1.0])
+        self.assertNotIn("Accessories and jewelry", frame_based)
+
     def test_only_bfs_declares_video_continuation(self):
         base = {"fps": 24, "sliding_window_defaults": {}}
         self.assertTrue(viggle_remake.model_definition(base, "swap_aligned")["video_continuation"])

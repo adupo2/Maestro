@@ -400,7 +400,12 @@ def _remake_prompt(description, mode, times, *, aligned_guide=False):
             "body_swap: subject_definitions: <Subject 1> is the replacement character shown in <Picture 1>; "
             f"the character identity is {identity}. The aligned guide supplies the source scene and performance frame by frame.\n\n"
             "summary:\n[video generation + reference] Replace the main guide subject with <Subject 1>, keeping the scene, camera, timing, and performance.\n\n"
-            "detailed_description:\n[Shot 1] <Subject 1> takes the guide subject's place. Preserve the source framing, environment, lighting, body pose, gestures, head motion, gaze, speech, and facial expression at each matching frame. Keep the identity, face, hair, skin, body shape, and clothing from <Picture 1> stable.\n\n"
+            "detailed_description:\n[Shot 1] <Subject 1> takes the guide subject's place. Preserve the source framing, environment, lighting, body pose, gestures, head motion, gaze, speech, and facial expression at each matching frame. Keep the identity, face, hair, skin, body shape, and clothing from <Picture 1> stable. "
+            # Each pass sees the source subject frame by frame; without this,
+            # a later pass can adopt a source accessory the earlier ones
+            # dropped (a necklace appearing mid-shot).
+            "Accessories and jewelry come only from <Picture 1>; anything the guide subject wears that <Picture 1> does not show is not carried over. "
+            "<Subject 1>'s appearance stays identical from the first frame to the last: nothing is added to or removed from <Subject 1> over time.\n\n"
             "overall_soundscape:\nThe source soundtrack, unchanged.\n\nnon_diegetic_music:\nN/A"
         )
     if description.startswith("subject_definitions:"):
