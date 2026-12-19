@@ -514,6 +514,18 @@ export function ViggleRemakeControls({ aligned = false }: { aligned?: boolean })
                 </span>
               </span>
             </label>
+            <label className="flex cursor-pointer items-start gap-2 pt-1">
+              <input type="checkbox" className="mt-0.5" checked={params.bfs_color_match !== false}
+                disabled={params.bfs_boundary_anchor === false}
+                aria-label="Match colours across passes"
+                onChange={event => setParam('bfs_color_match', event.currentTarget.checked ? undefined : false)} />
+              <span className="min-w-0">
+                <span className="block text-[11px] text-text-primary">Match colours across passes</span>
+                <span className="mt-0.5 block text-[10px] leading-snug text-text-muted">
+                  Measures each pass's colour shift on the pinned frame and corrects the pass by that fixed amount, keeping real colour changes in the shot. Needs the pin above; adds about a second per pass.
+                </span>
+              </span>
+            </label>
           </div>
         )
       })()}

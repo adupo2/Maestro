@@ -115,9 +115,9 @@ def model_definition(base, mode):
             # (see BFS_WINDOW_OVERLAP); WGP rejects multi-window jobs from
             # T2V-class models unless they declare this.
             "video_continuation": True,
-            # Request-owned toggle read by the H3 runtime (see
-            # bfs_boundary_anchor below); WGP only forwards allowlisted keys.
-            "runtime_custom_settings": ["bfs_boundary_anchor"],
+            # Request-owned toggles read by the H3 runtime (see
+            # normalize_request); WGP only forwards allowlisted keys.
+            "runtime_custom_settings": ["bfs_boundary_anchor", "bfs_color_match"],
             "minimax_h3_two_pass_compatible": False,
             "minimax_h3_turbo_eligible": False,
             "minimax_h3_accelerators_allowed": False,
@@ -386,9 +386,13 @@ def normalize_request(inputs, *, aligned_guide=False):
         # last frame (H3's native boundary anchor). On unless turned off.
         anchor = inputs.get("bfs_boundary_anchor") is not False
         inputs["bfs_boundary_anchor"] = anchor
+        # Correct each pinned pass's colour shift against the previous pass.
+        color_match = inputs.get("bfs_color_match") is not False
+        inputs["bfs_color_match"] = color_match
         inputs["custom_settings"] = {
             **(inputs.get("custom_settings") if isinstance(inputs.get("custom_settings"), dict) else {}),
             "bfs_boundary_anchor": anchor,
+            "bfs_color_match": color_match,
         }
         strength = aligned_guide_strength(inputs, turbo)
         loras = [ALIGNED_GUIDE_LORA_URL]

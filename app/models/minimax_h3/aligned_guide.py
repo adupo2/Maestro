@@ -92,3 +92,54 @@ def aligned_guide_visual_condition(
     if int(aligned.shape[1]) != count:
         raise ValueError("BFS Aligned Swap could not map every target frame to its source frame.")
     return {"anchor": "first", "source": aligned, "keep_all_latents": True}
+
+
+# A BFS continuation pass re-renders the previous pass's last frame as its
+# first target frame (pinned to it). Any colour difference between the two is
+# the pass's own shift, so one per-channel gain and offset that maps the
+# re-render back onto the original corrects the whole pass. Unlike per-frame
+# colour matching, a fixed correction keeps real changes inside the pass.
+_COLOR_MATCH_GAIN_LIMITS = (0.9, 1.1)
+_COLOR_MATCH_OFFSET_LIMIT = 16.0  # 8-bit levels
+_COLOR_MATCH_MIN_SHIFT = 0.5      # below this the pass is left untouched
+_COLOR_MATCH_CHUNK = 16
+
+
+def match_pass_colors(
+    target: torch.Tensor,
+    rendered_boundary: torch.Tensor,
+    original_boundary: torch.Tensor,
+) -> tuple[torch.Tensor, dict | None]:
+    """Correct a uint8 ``CTHW`` pass so its pinned boundary matches the original.
+
+    ``rendered_boundary`` is the pass's re-render of the previous last frame,
+    ``original_boundary`` that frame as already published (both ``CHW``
+    uint8). Returns the corrected pass and the applied gain/offset, or the
+    pass unchanged and ``None`` when the shift is negligible.
+    """
+
+    rendered = rendered_boundary.float().flatten(1)
+    original = original_boundary.float().flatten(1)
+    rendered_mean, original_mean = rendered.mean(1), original.mean(1)
+    gain = (original.std(1) / rendered.std(1).clamp_min(1.0)).clamp(*_COLOR_MATCH_GAIN_LIMITS)
+    offset = (original_mean - rendered_mean * gain).clamp(
+        -_COLOR_MATCH_OFFSET_LIMIT, _COLOR_MATCH_OFFSET_LIMIT,
+    )
+    corrected_mean = rendered_mean * gain + offset
+    if float((corrected_mean - rendered_mean).abs().max()) < _COLOR_MATCH_MIN_SHIFT and float(
+        (gain - 1).abs().max()
+    ) < 0.005:
+        return target, None
+    result = torch.empty_like(target)
+    scale = gain.view(-1, 1, 1, 1)
+    shift = offset.view(-1, 1, 1, 1)
+    for start in range(0, int(target.shape[1]), _COLOR_MATCH_CHUNK):
+        chunk = target[:, start:start + _COLOR_MATCH_CHUNK].float()
+        result[:, start:start + _COLOR_MATCH_CHUNK] = (
+            chunk.mul_(scale).add_(shift).round_().clamp_(0, 255).to(target.dtype)
+        )
+    return result, {
+        "gain": [round(float(value), 4) for value in gain],
+        "offset": [round(float(value), 2) for value in offset],
+        "boundary_shift": [round(float(value), 2) for value in (original_mean - rendered_mean)],
+    }

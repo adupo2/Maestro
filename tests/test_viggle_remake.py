@@ -144,6 +144,34 @@ class ViggleRemakeTests(unittest.TestCase):
         # A minute at 24 fps: five balanced native passes, not one huge one.
         self.assertEqual(viggle_remake.bfs_window_size(1440, 0), 311)
 
+    def test_pass_colour_match_undoes_the_boundary_shift_and_keeps_real_changes(self):
+        import torch
+        from models.minimax_h3.aligned_guide import match_pass_colors
+
+        generator = torch.Generator().manual_seed(3)
+        original = torch.randint(40, 200, (3, 1, 24, 32), generator=generator, dtype=torch.uint8)
+        # The pass: its pinned re-render of the boundary, then frames that
+        # legitimately get brighter, all carrying the same small colour cast.
+        clean = torch.cat([original, (original.float() + 30).clamp(0, 255).to(torch.uint8)], dim=1)
+        gain = torch.tensor([1.04, 0.97, 1.0]).view(3, 1, 1, 1)
+        offset = torch.tensor([-3.0, 4.0, 2.0]).view(3, 1, 1, 1)
+        cast = (clean.float() * gain + offset).round().clamp(0, 255).to(torch.uint8)
+
+        corrected, applied = match_pass_colors(cast, cast[:, 0], original[:, 0])
+        self.assertIsNotNone(applied)
+        error = (corrected.float() - clean.float()).abs()
+        self.assertLessEqual(float(error.mean()), 1.0)
+        # The real brightening inside the pass survives the fixed correction.
+        brighten = float((corrected[:, 1].float() - corrected[:, 0].float()).mean())
+        self.assertAlmostEqual(brighten, 30.0, delta=2.0)
+
+        untouched, none = match_pass_colors(clean, clean[:, 0], original[:, 0])
+        self.assertIsNone(none)
+        self.assertIs(untouched, clean)
+
+        runtime = (Path(viggle_remake.__file__).with_name("minimax_h3_main.py")).read_text(encoding="utf-8")
+        self.assertIn('(custom_settings or {}).get("bfs_color_match", True) is not False', runtime)
+
     def test_only_a_final_continuation_may_outrun_the_source(self):
         import torch
         from models.minimax_h3.aligned_guide import aligned_guide_visual_condition
@@ -180,10 +208,14 @@ class ViggleRemakeTests(unittest.TestCase):
 
         default = normalized()
         self.assertIs(default["bfs_boundary_anchor"], True)
-        self.assertEqual(default["custom_settings"], {"bfs_boundary_anchor": True})
-        off = normalized(bfs_boundary_anchor=False, custom_settings={"other": 1})
+        self.assertEqual(default["custom_settings"], {"bfs_boundary_anchor": True, "bfs_color_match": True})
+        off = normalized(bfs_boundary_anchor=False, bfs_color_match=False, custom_settings={"other": 1})
         self.assertIs(off["bfs_boundary_anchor"], False)
-        self.assertEqual(off["custom_settings"], {"other": 1, "bfs_boundary_anchor": False})
+        self.assertEqual(
+            off["custom_settings"],
+            {"other": 1, "bfs_boundary_anchor": False, "bfs_color_match": False},
+        )
+        self.assertIn("bfs_color_match", definition["runtime_custom_settings"])
 
         # The runtime pins the previous pass's boundary frame for BFS unless
         # the request turns it off.

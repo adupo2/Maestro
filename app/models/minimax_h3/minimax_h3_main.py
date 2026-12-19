@@ -5363,6 +5363,30 @@ class MiniMaxH3Model:
             output_video[:, :, top:top + inner_h, left:left + inner_w] = source_pixels[
                 :, :, top:top + inner_h, left:left + inner_w
             ]
+        if (
+            aligned_guide
+            and continuation_picture is not None
+            and boundary_video is not None
+            and (custom_settings or {}).get("bfs_color_match", True) is not False
+            and not self.audio_only
+            and output_video.dtype == torch.uint8
+            and output_video.shape[1] > 0
+        ):
+            # The pinned first target frame re-renders the previous pass's
+            # last frame; map its colours back onto the original for the pass.
+            from .aligned_guide import match_pass_colors
+
+            output_video, color_match = match_pass_colors(
+                output_video,
+                output_video[:, 0],
+                _normalized_video_to_cpu_uint8(boundary_video)[:, 0],
+            )
+            if color_match is not None:
+                print(
+                    "[BFS] Pass colour matched to the previous pass: "
+                    f"gain {color_match['gain']}, offset {color_match['offset']} "
+                    f"(boundary shift {color_match['boundary_shift']})."
+                )
         if not self.audio_only and history_video is not None:
             history = history_video
             if scale == 2:

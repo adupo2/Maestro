@@ -172,6 +172,8 @@ export interface GenerateParams {
   bfs_window_frames?: number
   /** BFS: pin each continuation pass to the previous pass's last frame (default on). */
   bfs_boundary_anchor?: boolean
+  /** BFS: correct each pinned pass's colour shift against the previous pass (default on). */
+  bfs_color_match?: boolean
   frames_positions?: string
   injection_strength?: number
   settings_version?: number
