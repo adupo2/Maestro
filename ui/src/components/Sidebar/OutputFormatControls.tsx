@@ -1,6 +1,6 @@
 import { useId, useState } from 'react'
 import { Clock, Monitor, RectangleHorizontal } from 'lucide-react'
-import { useStore } from '../../stores/useStore'
+import { remakeEditSubMode, useStore } from '../../stores/useStore'
 import { ResolutionPresets } from './ResolutionPresets'
 import { AspectRatioGrid } from './AspectRatioGrid'
 import { DurationSlider } from './DurationSlider'
@@ -21,6 +21,7 @@ export function OutputFormatControls() {
   const id = useId()
   const mode = useStore(s => s.generationMode)
   const editMode = useStore(s => s.editSubMode)
+  const modelType = useStore(s => s.params.model_type)
   const workflow = useStore(s => s.studioVideoWorkflow)
   const imageWorkflow = useStore(s => s.studioImageWorkflow)
   const options = useStore(s => s.modelOptions)
@@ -43,8 +44,12 @@ export function OutputFormatControls() {
     : `${durationMode === 'auto' ? 'Auto · ' : ''}${formatDuration(duration, true)}`
   const hasDuration = (mode === 'video' && imageMode !== 4)
     || (mode === 'audio' && !['sfx', 'mixer', 'revoice'].includes(audioMode) && !!options?.duration_slider)
+  // Remake (Replace People / Edit Anything) shares the Recast edit slot but
+  // renders at a selectable H3 resolution; its framing and length come from
+  // the source video and trim range.
+  const isRemake = mode === 'avatar' && remakeEditSubMode(modelType) === editMode
   if ((mode === 'audio' && !hasDuration) || mode === 'tools'
-    || (mode === 'avatar' && ['outpaint', 'recast', 'restyle'].includes(editMode))) return null
+    || (mode === 'avatar' && !isRemake && ['outpaint', 'recast', 'restyle'].includes(editMode))) return null
   const sourceAspect = mode === 'avatar' || (mode === 'video' && workflow === 'animate')
   const canResolve = mode !== 'audio' && !options?.hide_resolution_presets
   const toggle = (panel: 'resolution' | 'aspect' | 'duration') => setExpanded(value => value === panel ? null : panel)

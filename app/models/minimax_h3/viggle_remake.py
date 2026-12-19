@@ -132,6 +132,51 @@ def model_definition(base, mode):
     return result
 
 
+# BFS Aligned Swap can split a long shot into native H3 passes. Each pass
+# continues from the previous one through H3's 17*n+1 overlap: 17 clean
+# history frames plus the regenerated boundary frame. Because the aligned
+# guide dictates motion frame by frame, passes stay in step with the source.
+BFS_WINDOW_OVERLAP = 18
+# 0 = one pass for the whole shot; otherwise the longest pass in frames
+# (~5.2 s, ~7.3 s, ~10.1 s at 24 fps, all on H3's 17*n+5 frame lattice).
+BFS_WINDOW_CHOICES = (0, 124, 175, 243)
+
+
+def _h3_lattice_up(frames):
+    return 17 * max(0, math.ceil((int(frames) - 5) / 17)) + 5
+
+
+def bfs_window_choice(value):
+    """Validate the requested BFS pass length (0 means a single pass)."""
+    if value is None or value == "":
+        return 0
+    try:
+        choice = int(value)
+    except (TypeError, ValueError):
+        raise ValueError("Choose a supported BFS window length.") from None
+    if choice not in BFS_WINDOW_CHOICES:
+        raise ValueError("Choose a supported BFS window length.")
+    return choice
+
+
+def bfs_window_size(total_frames, requested):
+    """Return the native pass length for a BFS shot of ``total_frames``.
+
+    Splits into the fewest passes no longer than ``requested`` and balances
+    them, so the final continuation pass is not a sliver. Returns
+    ``MAX_FRAMES`` (a single pass, as before windowing existed) when the
+    shot already fits in one requested pass.
+    """
+    requested = bfs_window_choice(requested)
+    total_frames = int(total_frames)
+    if requested == 0 or total_frames <= requested:
+        return MAX_FRAMES
+    step = requested - BFS_WINDOW_OVERLAP
+    count = math.ceil((total_frames - BFS_WINDOW_OVERLAP) / step)
+    balanced = math.ceil((total_frames + BFS_WINDOW_OVERLAP * (count - 1)) / count)
+    return min(requested, max(MIN_FRAMES, _h3_lattice_up(balanced)))
+
+
 def validate_remake_inputs(inputs, *, aligned_guide=False):
     if not inputs.get("video_guide"):
         raise ValueError("Viggle Remake needs a source video.")
@@ -275,6 +320,7 @@ def normalize_request(inputs, *, aligned_guide=False):
             inputs["prompt"] = ALIGNED_GUIDE_DEFAULT_PROMPT
         turbo = inputs.get("bfs_swap_turbo") is True
         inputs["bfs_swap_turbo"] = turbo
+        inputs["bfs_window_frames"] = bfs_window_choice(inputs.get("bfs_window_frames"))
         strength = aligned_guide_strength(inputs, turbo)
         loras = [ALIGNED_GUIDE_LORA_URL]
         multipliers = [f"{strength:.2f}"]
@@ -409,6 +455,20 @@ def prepare_remake_media(inputs, mode, *, resolve_media, aborted, update, aligne
         "video_prompt_type": "IVU2" if aligned_guide else "IVU",
         "audio_prompt_type": "K" if extract_audio_tracks(str(source), query_only=True) else "",
     })
+    if aligned_guide:
+        window = bfs_window_size(count_frames, settings.get("bfs_window_frames"))
+        windowed = window < count_frames
+        settings.update({
+            "sliding_window_size": window,
+            "sliding_window_overlap": BFS_WINDOW_OVERLAP if windowed else 17,
+            "sliding_window_discard_last_frames": 0,
+            # The pass length is chosen here; VRAM policies must not shorten
+            # the shot to one pass instead.
+            "sliding_window_memory_override": True,
+        })
+        if windowed:
+            passes = 1 + math.ceil((count_frames - window) / (window - BFS_WINDOW_OVERLAP))
+            update(f"BFS: {count_frames} frames in about {passes} passes of up to {window} frames.")
     with prepare_control_media(settings, resolve_media=resolve_media, aborted=aborted, update=update) as prepared:
         yield {**settings, **prepared}
 

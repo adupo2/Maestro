@@ -13,6 +13,13 @@ const MAX_TRIM_DURATION = 345 / 24
 const MIN_TRIM_DURATION = 3.75
 const DEFAULT_TRIM_START = 0
 const DEFAULT_TRIM_END = MAX_TRIM_DURATION
+// Mirrors BFS_WINDOW_CHOICES in app/models/minimax_h3/viggle_remake.py.
+const BFS_WINDOW_OPTIONS = [
+  { frames: 0, label: 'Single pass (best continuity)' },
+  { frames: 124, label: 'Passes of up to ~5 s (fastest)' },
+  { frames: 175, label: 'Passes of up to ~7 s' },
+  { frames: 243, label: 'Passes of up to ~10 s' },
+]
 
 function basename(path: string): string {
   return path.replace(/\\/g, '/').split('/').pop() || path
@@ -483,6 +490,29 @@ export function ViggleRemakeControls({ aligned = false }: { aligned?: boolean })
               className="w-full" onChange={event => setParam('bfs_swap_strength', Number(event.currentTarget.value))} />
             <p className="text-[10px] leading-snug text-text-muted">
               How strongly the replacement character overrides the original. Raise it if hair or face from the source survives; lower it if the image breaks up. Default {defaultStrength.toFixed(1)}{params.bfs_swap_turbo === true ? ' with Turbo' : ''}.
+            </p>
+          </div>
+        )
+      })()}
+
+      {aligned && (() => {
+        const windowFrames = BFS_WINDOW_OPTIONS.some(option => option.frames === Number(params.bfs_window_frames))
+          ? Number(params.bfs_window_frames) : 0
+        const spanFrames = Math.floor((trimEnd - trimStart) * 24 + 1e-6)
+        const passes = windowFrames > 0 && spanFrames > windowFrames
+          ? Math.ceil((spanFrames - 18) / (windowFrames - 18)) : 1
+        return (
+          <div className="space-y-1.5 rounded-lg border border-border p-2.5">
+            <label htmlFor="bfs-window-frames" className="block text-[11px] text-text-primary">Generation passes</label>
+            <select id="bfs-window-frames" value={windowFrames}
+              onChange={event => setParam('bfs_window_frames', Number(event.currentTarget.value) || undefined)}
+              className="w-full rounded-md border border-border bg-bg-primary px-2 py-1.5 text-[10px] text-text-primary">
+              {BFS_WINDOW_OPTIONS.map(option => <option key={option.frames} value={option.frames}>{option.label}</option>)}
+            </select>
+            <p className="text-[10px] leading-snug text-text-muted">
+              {passes > 1
+                ? `This shot runs as ${passes} overlapping passes. Shorter passes are much faster on long shots; each continues from the end of the last, but faces or lighting can shift slightly at the joins.`
+                : 'The whole shot is generated in one pass: best continuity, but the cost grows quickly with length.'}
             </p>
           </div>
         )

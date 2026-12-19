@@ -3262,7 +3262,11 @@ class MiniMaxH3Model:
         if self.remake_mode is not None:
             from .viggle_remake import MAX_FRAMES, MIN_FRAMES, STEPS
 
-            if not MIN_FRAMES <= int(frame_num) <= MAX_FRAMES or (
+            # A windowed BFS shot is validated as a whole before generation;
+            # its final continuation pass may be shorter than one shot.
+            bfs_continuation = aligned_guide and int(prefix_frames_count or 0) > 0
+            minimum_frames = 1 if bfs_continuation else MIN_FRAMES
+            if not minimum_frames <= int(frame_num) <= MAX_FRAMES or (
                 not aligned_guide and int(sampling_steps) != STEPS
             ):
                 raise ValueError("Viggle Remake requires six evaluations and a single 90–345 frame window.")
@@ -3608,8 +3612,13 @@ class MiniMaxH3Model:
                 }
             )
 
+        # BFS Aligned Swap anchors its first target frame with the aligned
+        # source guide; continuity comes from the clean history frames, so a
+        # second "first" picture anchor would condition the same position twice.
         if self.omni_reference:
-            continuation_picture = _tensor_to_pil(boundary_video)
+            continuation_picture = (
+                None if aligned_guide else _tensor_to_pil(boundary_video)
+            )
             if continuation_picture is not None:
                 continuation_picture = prepare_keyframe_image(
                     continuation_picture,

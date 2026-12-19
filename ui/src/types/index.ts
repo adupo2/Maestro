@@ -168,6 +168,8 @@ export interface GenerateParams {
   bfs_swap_turbo?: boolean
   /** BFS Aligned Swap adapter strength; unset uses 1.0, or 1.3 with Turbo. */
   bfs_swap_strength?: number
+  /** BFS pass length in frames; unset = one pass for the whole shot. */
+  bfs_window_frames?: number
   frames_positions?: string
   injection_strength?: number
   settings_version?: number

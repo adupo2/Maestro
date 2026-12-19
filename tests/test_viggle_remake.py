@@ -109,6 +109,88 @@ class ViggleRemakeTests(unittest.TestCase):
         self.assertNotIn("viggle_character", observed)
         self.assertEqual(body["_viggle_frame_seconds"], 9.0)
 
+    def test_bfs_windows_are_balanced_native_passes(self):
+        overlap = viggle_remake.BFS_WINDOW_OVERLAP
+
+        def on_lattice(frames):
+            return frames >= 5 and (frames - 5) % 17 == 0
+
+        for requested in (124, 175, 243):
+            for total in range(viggle_remake.MIN_FRAMES, viggle_remake.MAX_FRAMES + 1):
+                window = viggle_remake.bfs_window_size(total, requested)
+                if total <= requested:
+                    self.assertEqual(window, viggle_remake.MAX_FRAMES)
+                    continue
+                self.assertTrue(on_lattice(window), (total, requested, window))
+                self.assertLessEqual(window, requested)
+                self.assertGreaterEqual(window, viggle_remake.MIN_FRAMES)
+                # Mirror WGP: later passes cover what remains plus the overlap,
+                # aligned up to H3's lattice and capped at the window.
+                passes = [window]
+                covered = window
+                while covered < total:
+                    native = min(window, viggle_remake._h3_lattice_up(total - covered + overlap))
+                    passes.append(native)
+                    covered += native - overlap
+                for native in passes[1:]:
+                    # History is 17 frames; the target must stay on the lattice.
+                    self.assertTrue(on_lattice(native - (overlap - 1)), (total, requested, passes))
+                    self.assertGreater(native, overlap)
+
+        self.assertEqual(viggle_remake.bfs_window_size(345, 124), 107)
+        self.assertEqual(viggle_remake.bfs_window_size(345, 0), viggle_remake.MAX_FRAMES)
+
+    def test_bfs_window_choice_is_validated(self):
+        self.assertEqual(viggle_remake.bfs_window_choice(None), 0)
+        self.assertEqual(viggle_remake.bfs_window_choice("175"), 175)
+        for invalid in (100, "fast", -1):
+            with self.assertRaises(ValueError):
+                viggle_remake.bfs_window_choice(invalid)
+
+    def test_aligned_swap_preparation_applies_window_choice(self):
+        def prepared_settings(window_frames):
+            body = {
+                "video_guide": "source.mp4",
+                "image_refs": ["identity.png"],
+                "viggle_trim_start": 0.0,
+                "viggle_trim_end": 345 / 24,
+                "bfs_window_frames": window_frames,
+            }
+            observed = {}
+
+            @contextmanager
+            def prepare(settings, **_kwargs):
+                observed.update(settings)
+                yield {}
+
+            with patch(
+                "services.viggle_media.probe_control_video",
+                return_value={"duration_seconds": 20.0},
+            ), patch(
+                "services.viggle_media.prepare_control_media",
+                side_effect=prepare,
+            ), patch(
+                "shared.utils.audio_video.extract_audio_tracks",
+                return_value=[],
+            ):
+                with viggle_remake.prepare_remake_media(
+                    body, "swap", resolve_media=lambda path: path,
+                    aborted=lambda: False, update=lambda _message: None,
+                    aligned_guide=True,
+                ):
+                    pass
+            return observed
+
+        windowed = prepared_settings(124)
+        self.assertEqual(windowed["video_length"], 345)
+        self.assertEqual(windowed["sliding_window_size"], 107)
+        self.assertEqual(windowed["sliding_window_overlap"], viggle_remake.BFS_WINDOW_OVERLAP)
+        self.assertTrue(windowed["sliding_window_memory_override"])
+
+        single = prepared_settings(0)
+        self.assertEqual(single["sliding_window_size"], viggle_remake.MAX_FRAMES)
+        self.assertEqual(single["sliding_window_overlap"], 17)
+
     def test_frame_timestamps_must_be_strictly_ordered(self):
         with self.assertRaisesRegex(ValueError, "strictly increasing"):
             viggle_remake.frame_times({"viggle_remake_frame_times": [2.0, 2.0]}, 2)

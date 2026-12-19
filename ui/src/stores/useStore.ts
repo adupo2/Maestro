@@ -1232,6 +1232,19 @@ export function remakeEditSubMode(modelType?: string): 'recast' | 'edit_anything
   return null
 }
 
+/** Remake output follows the source framing: send the preset's source-aspect
+ *  ("auto_<tier>") budget rather than a fixed 16:9 canvas. */
+export function remakeResolution(
+  modelOptions: ModelOptions | null,
+  preset: ResolutionPreset,
+  current: unknown,
+): string {
+  const auto = modelOptions?.resolution_presets?.[preset]?.values?.auto
+  if (typeof auto === 'string' && auto) return auto
+  if (typeof current === 'string' && current.startsWith('auto_')) return current
+  return 'auto_480p'
+}
+
 export function studioRemakeInputError(state: Pick<AppState, 'params' | 'generationMode' | 'editSubMode' | 'editVideoPath' | 'editVideoDuration'>): string | null {
   const {params} = state
   const requiredMode = remakeEditSubMode(params.model_type)
@@ -8913,13 +8926,16 @@ export const useStore = create<AppState>((set, get) => ({
         params.audio_prompt_type = 'K'
         params.bfs_swap_turbo = state.params.bfs_swap_turbo === true
         if (state.params.bfs_swap_strength == null) delete params.bfs_swap_strength
+        if (!state.params.bfs_window_frames) delete params.bfs_window_frames
       } else {
         params.viggle_remake_frame_times = [...(state.params.viggle_remake_frame_times || [])]
         delete params.bfs_swap_turbo
         delete params.bfs_swap_strength
+        delete params.bfs_window_frames
       }
       params.viggle_trim_start = state.params.viggle_trim_start ?? 0
       params.viggle_trim_end = state.params.viggle_trim_end ?? (345 / 24)
+      params.resolution = remakeResolution(state.modelOptions, state.resolutionPreset, state.params.resolution)
       params.image_mode = 0
       // Remake edits the whole shot; restored settings may hold an empty mask.
       delete params.video_mask
@@ -8929,6 +8945,7 @@ export const useStore = create<AppState>((set, get) => ({
       delete params.viggle_trim_end
       delete params.bfs_swap_turbo
       delete params.bfs_swap_strength
+      delete params.bfs_window_frames
     }
     // Generate and Add to Queue consume the text/plan already visible in Studio.
     // Older saved Auto/Creative settings must not schedule an unseen LLM pass.
@@ -15240,6 +15257,8 @@ export const useStore = create<AppState>((set, get) => ({
     newParams.bfs_swap_turbo = p.bfs_swap_turbo === true ? true : undefined
     newParams.bfs_swap_strength = p.bfs_swap_strength != null && Number.isFinite(Number(p.bfs_swap_strength))
       ? Number(p.bfs_swap_strength) : undefined
+    newParams.bfs_window_frames = [124, 175, 243].includes(Number(p.bfs_window_frames))
+      ? Number(p.bfs_window_frames) : undefined
     newParams.frames_positions = (p.frames_positions as string) || ''
     newParams.injection_strength = (p.injection_strength as number) ?? undefined
     newParams.remove_background_images_ref = (p.remove_background_images_ref as number) ?? 0
